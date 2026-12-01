@@ -5,7 +5,7 @@ import { RetailerAdapter, STOCK_STATUS } from '../RetailerAdapter.js';
 import { PriceTracker } from '../../lib/priceTracker.js';
 import { DEAL_LABELS, discount, signalsFrom } from '../../lib/allDeals.js';
 import { DEFAULT_SCAN_CONFIG_PATH, loadScanConfig } from '../../lib/scanConfig.js';
-import { scheduleDayKey } from '../../lib/scanSchedule.js';
+import { isoDay, scheduleDayKey } from '../../lib/scanSchedule.js';
 import { parseWalmartInput, walmartProductUrl } from './identifiers.js';
 import { WalmartDemoSource } from './demoSource.js';
 import { WalmartLiveSource } from './liveSource.js';
@@ -22,6 +22,12 @@ const UNCONFIRMED_NOTE = 'Same as walmart.com: not confirmed in store';
 const PICKUP_CHECKS_PER_MONTH = 150; // SerpApi's free plan has 250 searches a month
 const CARD_SETS = 10; // deal card sets kept, one per ZIP (about 2 MB each)
 const ONLINE_REBUILD_MS = 5 * 60000; // while online prices are being saved, cards are rebuilt at most this often
+
+/** A saved or looked-up in-stock flag (true/1, false/0, null) as a STOCK_STATUS. */
+const stockStatus = (inStock) => (inStock === true || inStock === 1 ? STOCK_STATUS.IN_STOCK
+  : inStock === false || inStock === 0 ? STOCK_STATUS.OUT_OF_STOCK : STOCK_STATUS.UNKNOWN);
+/** Settings key of a month's SerpApi pickup checks. */
+const pickupKey = (now) => `serpapi:used:${new Date(now).toISOString().slice(0, 7)}`;
 
 export class WalmartAdapter extends RetailerAdapter {
   /**
@@ -76,8 +82,8 @@ export class WalmartAdapter extends RetailerAdapter {
         set: (zip, stores) => storeData.saveZipStores('walmart', zip, stores),
       },
       refusedStore: {
-        load: () => storeData.refusedIds('walmart'),
-        add: (id) => storeData.markRefused('walmart', id, new Date().toISOString().slice(0, 10)),
+        load: (scope) => storeData.refusedIds('walmart', scope),
+        add: (id, scope) => storeData.markRefused('walmart', id, isoDay(), scope),
       },
     });
     const loadStoreConfig = () => loadScanConfig(env.SCAN_CONFIG_PATH || DEFAULT_SCAN_CONFIG_PATH);
@@ -133,6 +139,11 @@ export class WalmartAdapter extends RetailerAdapter {
 
   storeConfig() {
     return this.loadStoreConfig?.()?.config ?? null;
+  }
+
+  /** The settings' store labels: store id -> label (null when it has none). */
+  storeLabels() {
+    return new Map((this.storeConfig()?.stores ?? []).map((s) => [s.id, s.label]));
   }
 
   /**
@@ -255,7 +266,7 @@ export class WalmartAdapter extends RetailerAdapter {
     if (!this.storeData) return [];
     const byStore = this.storeData.storeHistory(this.id, itemId);
     if (!byStore.size) return [];
-    const labels = new Map((this.storeConfig()?.stores ?? []).map((s) => [s.id, s.label]));
+    const labels = this.storeLabels();
     const stores = zip
       // Walmart's store names repeat ("Supercenter"), so add the street address.
       ? (await this.source.stores(zip, { limit: 50 })).map((s) => ({ id: s.id, name: labels.get(s.id) ?? [s.name, s.address].filter(Boolean).join(', ') }))
@@ -301,8 +312,7 @@ export class WalmartAdapter extends RetailerAdapter {
           note: unconfirmed ? UNCONFIRMED_NOTE
             : row.verified_on ? `walmart.com ${row.verified_pickup ? `offers pickup here${row.verified_aisle ? ` · aisle ${row.verified_aisle}` : ''}` : 'has no pickup here'} (checked ${row.verified_on})` : null,
           aisle: row.verified_pickup ? row.verified_aisle ?? null : null,
-          status: unconfirmed ? STOCK_STATUS.UNCONFIRMED
-            : row.in_stock === 1 ? STOCK_STATUS.IN_STOCK : row.in_stock === 0 ? STOCK_STATUS.OUT_OF_STOCK : STOCK_STATUS.UNKNOWN,
+          status: unconfirmed ? STOCK_STATUS.UNCONFIRMED : stockStatus(row.in_stock),
           label: DEAL_LABELS[kind] ?? null,
           clearance: kind === 'clearance' && !unconfirmed,
           wasPrice: row.was_price > row.price ? row.was_price : null,
@@ -341,8 +351,7 @@ export class WalmartAdapter extends RetailerAdapter {
       result = {
         storeId: String(storeId), price: item.price, wasPrice: item.wasPrice, clearance: item.clearance,
         rollback: Boolean(item.rollback) && item.wasPrice > item.price, unconfirmed,
-        status: unconfirmed ? STOCK_STATUS.UNCONFIRMED
-          : item.inStock === true ? STOCK_STATUS.IN_STOCK : item.inStock === false ? STOCK_STATUS.OUT_OF_STOCK : STOCK_STATUS.UNKNOWN,
+        status: unconfirmed ? STOCK_STATUS.UNCONFIRMED : stockStatus(item.inStock),
         note: unconfirmed ? UNCONFIRMED_NOTE : null,
         seenOn: day, checked: true,
       };
@@ -354,7 +363,7 @@ export class WalmartAdapter extends RetailerAdapter {
 
   /** Walmart.com pickup checks (SerpApi) used this month, and the monthly cap. */
   pickupBudget(now = Date.now()) {
-    const used = Number(this.storeData?.getMeta(`serpapi:used:${new Date(now).toISOString().slice(0, 7)}`) ?? 0);
+    const used = Number(this.storeData?.getMeta(pickupKey(now)) ?? 0);
     return { enabled: Boolean(this.pickupChecker), used, cap: PICKUP_CHECKS_PER_MONTH };
   }
 
@@ -368,7 +377,7 @@ export class WalmartAdapter extends RetailerAdapter {
     if (!verify || !result.unconfirmed || !this.pickupChecker) return result;
     const budget = this.pickupBudget(now);
     if (budget.used >= budget.cap) return { ...result, note: `${UNCONFIRMED_NOTE} (this month's walmart.com checks are used up)` };
-    this.storeData.setMeta(`serpapi:used:${new Date(now).toISOString().slice(0, 7)}`, budget.used + 1);
+    this.storeData.setMeta(pickupKey(now), budget.used + 1);
     let pickup;
     let aisle;
     try {
@@ -381,7 +390,7 @@ export class WalmartAdapter extends RetailerAdapter {
     this.storeData.saveVerification(this.id, storeId, itemId, pickup, result.seenOn, aisle);
     const verified = {
       ...result, unconfirmed: false, verified: true, aisle: aisle ?? null,
-      status: pickup ? STOCK_STATUS.IN_STOCK : STOCK_STATUS.OUT_OF_STOCK,
+      status: stockStatus(pickup),
       note: pickup ? `walmart.com offers pickup here${aisle ? ` · aisle ${aisle}` : ''}` : 'walmart.com: no pickup at this store',
     };
     this.recentChecks.set(key, { at: now, result: verified });
@@ -395,7 +404,7 @@ export class WalmartAdapter extends RetailerAdapter {
   storeOffers(itemId) {
     const db = this.storeData;
     if (!db) return [];
-    const labels = new Map((this.storeConfig()?.stores ?? []).map((s) => [s.id, s.label]));
+    const labels = this.storeLabels();
     const deals = db.itemMarkdowns(this.id, itemId);
     return db.walmartStoreOffers(this.id, itemId).map((r) => {
       const deal = deals.get(r.store_id);
@@ -482,7 +491,7 @@ export class WalmartAdapter extends RetailerAdapter {
 
     const stores = zip
       ? await this.checkedStoresNear(zip)
-      : (this.storeConfig()?.stores ?? []).map((s) => ({ retailer: this.id, id: s.id, name: s.label ?? `Walmart #${s.id}` }));
+      : [...this.storeLabels()].map(([id, label]) => ({ retailer: this.id, id, name: label ?? `Walmart #${id}` }));
     const storesWithDeal = new Map();
     for (const r of this.storeDeals(stores)) {
       const { retailer, id, name, imageUrl, category, url } = r.product;

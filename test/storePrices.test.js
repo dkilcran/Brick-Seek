@@ -256,20 +256,24 @@ test('online lookups before store checks: once a day per item', async () => {
   assert.deepEqual(asked, ['a', 'b', 'gone', 'c']);
 });
 
-test('ids Walmart refused are saved, and tried again after 30 days', () => {
+test('ids Walmart refused are saved per scope, and tried again after 30 days', () => {
   const db = new StorePrices(new PriceTracker().db);
-  db.markRefused('walmart', '13', '2026-11-20');
-  db.markRefused('walmart', '14', '2026-10-01');
-  assert.deepEqual(db.refusedIds('walmart', { today: '2026-11-21' }), ['13']);
-  assert.deepEqual(db.refusedIds('target', { today: '2026-11-21' }), []);
+  db.markRefused('walmart', '13', '2026-11-20', 'store');
+  db.markRefused('walmart', '14', '2026-10-01', 'store');
+  db.markRefused('walmart', '15', '2026-11-20', 'online');
+  assert.deepEqual(db.refusedIds('walmart', 'store', { today: '2026-11-21' }), ['13']);
+  assert.deepEqual(db.refusedIds('walmart', 'online', { today: '2026-11-21' }), ['15']);
+  assert.deepEqual(db.refusedIds('target', 'store', { today: '2026-11-21' }), []);
 });
 
 test('a summary of refused ids, by department', () => {
   const db = new StorePrices(new PriceTracker().db);
   db.recordStoreLookup('walmart', '573', { found: [{ itemId: '13', title: 'Gift card', category: 'Gift Cards', price: 25 }] }, '2026-11-20');
-  db.markRefused('walmart', '13', '2026-11-20');
-  db.markRefused('walmart', '99', '2026-11-21');
-  const s = db.refusedSummary('walmart');
+  db.markRefused('walmart', '13', '2026-11-20', 'store');
+  db.markRefused('walmart', '99', '2026-11-21', 'store');
+  db.markRefused('walmart', '98', '2026-11-21', 'online');
+  assert.equal(db.refusedSummary('walmart').online.total, 1);
+  const s = db.refusedSummary('walmart').store;
   assert.equal(s.total, 2);
   assert.deepEqual(s.byDepartment, { 'Gift Cards': 1, '(unknown)': 1 });
   assert.deepEqual(s.byDay, { '2026-11-21': 1, '2026-11-20': 1 });

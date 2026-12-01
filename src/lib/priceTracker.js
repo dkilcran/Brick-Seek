@@ -5,8 +5,22 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { isoDay } from './scanSchedule.js';
 
 const RETENTION_DAYS = 365;
+
+/** Run fn in one SQLite transaction (rolled back if it throws); returns fn's result. */
+export function transaction(db, fn) {
+  db.exec('BEGIN');
+  try {
+    const out = fn();
+    db.exec('COMMIT');
+    return out;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
 
 export class PriceTracker {
   /** @param {{ dbPath?: string }} opts  SQLite file; ':memory:' (default) keeps nothing across restarts */
@@ -38,7 +52,7 @@ export class PriceTracker {
 
   /** Record many products' prices in one transaction. */
   recordMany(retailer, products, date = new Date()) {
-    const day = date.toISOString().slice(0, 10);
+    const day = isoDay(date);
     this.transaction(() => {
       for (const p of products) {
         if (typeof p.price === 'number') this.upsert.run(retailer, String(p.id), day, p.price);
@@ -55,7 +69,7 @@ export class PriceTracker {
    * and the lowest price before `today` (what lib/allDeals.js signalsFrom needs).
    * @returns {Map<string, { days: number, previous: number|null, lowest: number|null }>}
    */
-  summaries(retailer, productIds, today = new Date().toISOString().slice(0, 10)) {
+  summaries(retailer, productIds, today = isoDay()) {
     this.summarize ??= this.db.prepare(`
       SELECT h.product_id AS id, COUNT(*) AS days, MIN(CASE WHEN h.date < :today THEN h.price END) AS lowest,
         (SELECT p.price FROM price_history p WHERE p.retailer = :retailer AND p.product_id = h.product_id AND p.date < :today
@@ -68,19 +82,12 @@ export class PriceTracker {
 
   /** Drop rows older than the retention window. */
   prune(now = new Date()) {
-    const cutoff = new Date(now.getTime() - RETENTION_DAYS * 86400000).toISOString().slice(0, 10);
+    const cutoff = isoDay(now.getTime() - RETENTION_DAYS * 86400000);
     this.db.prepare('DELETE FROM price_history WHERE date < ?').run(cutoff);
   }
 
   transaction(fn) {
-    this.db.exec('BEGIN');
-    try {
-      fn();
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    return transaction(this.db, fn);
   }
 
   close() {

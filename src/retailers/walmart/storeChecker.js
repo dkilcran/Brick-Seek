@@ -17,15 +17,16 @@
 //              to the tier 3 list
 //   tier3build (schedule.tier3RebuildDay, after that): rebuild the tier 3
 //              list (everything sold in stores) from department and
-//              subcategory searches and the store-brand feeds, keeping items
-//              already seen on a shelf; continues the next day if needed
+//              subcategory searches, keeping items already seen on a shelf;
+//              continues the next day if needed
 //   tier3      until schedule.endAt (20:00): the next tier 3 items at the
 //              daily stores, continuing from where the previous day stopped
 //
 // "lists" and "checks" always finish, even past endAt.
 // Progress is saved after every step, so a restart resumes where it left off.
-import { localParts, scheduleDayKey } from '../../lib/scanSchedule.js';
+import { WEEKDAYS, localParts, scheduleDayKey } from '../../lib/scanSchedule.js';
 import { isShelfListing } from './tierLists.js';
+import { nextPageQuery } from './liveSource.js';
 
 const FEED_OFFERS = ['clearance', 'rollback', 'reduced']; // specialOffer values of Walmart's deal feeds
 const MAX_FEED_PAGES = 600; // safety cap per night over all feeds (about 60 pages measured)
@@ -35,19 +36,17 @@ const NEW_ITEM_PAGES = 25; // per department per night; a department further beh
 // (about 2-10 pages of Walmart-sold listings at Home's density).
 const SEEK_FIRST_STEP = 1e8;
 const SEEK_PRECISION = 2e7;
-const MAX_BRAND_PAGES = 2000; // safety cap per tier 3 rebuild over all store-brand feeds
 const BATCH = 20; // most item ids per lookup
 const TIER3_REFRESH_LOOKUPS = 1000; // tier 3 lookups between deal label rebuilds (~35 minutes)
 const REQUIRED = new Set(['lists', 'checks']);
-const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-/** Feed progress without its job list, for the status page. */
-const summarizeFeeds = (f) => (f ? { feedsDone: f.index, feeds: f.jobs.length, pages: f.pages, items: f.items, added: f.added, otherSeller: f.otherSeller, otherDepartments: f.skipped } : null);
+/** Counters a feed page adds to (see TierStore.addFeedItems). */
+const FEED_COUNTS = ['items', 'added', 'otherSeller', 'skipped'];
+const addCounts = (totals, got, keys = FEED_COUNTS) => Object.fromEntries(keys.map((k) => [k, (totals[k] ?? 0) + (got[k] ?? 0)]));
 
 export class StoreChecker {
   /**
    * @param {object} opts
-   * @param {{ searchPage, request, taxonomy, toProduct, storeLookup, onlinePrices }} opts.source  WalmartLiveSource
+   * @param {{ searchPage, request, taxonomy, toProduct, storeLookup, onlinePrices, isRefused }} opts.source  WalmartLiveSource
    * @param {import('./storePrices.js').StorePrices} opts.db
    * @param {import('./tierLists.js').TierStore} opts.tiers
    * @param {() => {config, errors}} opts.loadConfig  re-read every step, so edits apply without a restart
@@ -78,11 +77,20 @@ export class StoreChecker {
     this.lists = { ...this.lists, [name]: ids };
   }
 
+  /** Saved values of this retailer's tier 3 list and new listings, e.g. meta('tier3:building'). */
+  meta(name, ...rest) {
+    return this.db.getMeta([name, this.retailer, ...rest].join(':'));
+  }
+
+  setMeta(name, value, ...rest) {
+    this.db.setMeta([name, this.retailer, ...rest].join(':'), value);
+  }
+
   /**
    * Stores that get the full checks on a day: config.dailyStores every day, plus
    * config.rotatingStoresPerDay of the others, taking turns.
    */
-  static probeStoresFor(day, config) {
+  static fullCheckStoresFor(day, config) {
     const ids = config.stores.map((s) => s.id);
     const daily = (config.dailyStores ?? []).filter((id) => ids.includes(id));
     const others = ids.filter((id) => !daily.includes(id));
@@ -107,14 +115,14 @@ export class StoreChecker {
     return h >= config.schedule.endHour || h < config.schedule.productListHour;
   }
 
-  /** Whether Walmart's /items refuses this id (the source remembers them). */
-  isRefused(id) {
-    return this.source.isRefused?.(id) ?? false;
+  /** Whether Walmart's /items refuses this id in a store lookup (or, scope 'online', without one). */
+  isRefused(id, scope = 'store') {
+    return this.source.isRefused?.(id, scope) ?? false;
   }
 
   /**
    * Search results to keep: items in the settings' departments (or with no
-   * department), leaving out ids Walmart's /items refuses (store checks can't look them up).
+   * department), leaving out ids Walmart's store lookup refuses.
    */
   keepProduct(config) {
     const allowed = new Set(config.departments ?? []);
@@ -130,8 +138,7 @@ export class StoreChecker {
   /** One page of a Walmart feed (/paginated/items): its items and the next page's query, or null at the end. */
   async feedPage(query) {
     const data = await this.source.request('/paginated/items', query, { cache: false });
-    // nextPage is a path whose query string asks for the following page.
-    const next = data?.nextPage ? Object.fromEntries(new URL(data.nextPage, 'https://x.invalid').searchParams) : null;
+    const next = data?.nextPage ? nextPageQuery(data.nextPage) : null;
     if (next) delete next.publisherId;
     return { items: data?.items ?? [], next };
   }
@@ -171,7 +178,8 @@ export class StoreChecker {
     ]);
     this.state = {
       day, phase: 'lists', listRun, searches: 0, feeds: null,
-      probeStores: StoreChecker.probeStoresFor(day, config), segment: 0, offset: 0, segmentTotal: null,
+      // probeStores: the full-check stores (an older name, kept in saved state).
+      probeStores: StoreChecker.fullCheckStoresFor(day, config), segment: 0, offset: 0, segmentTotal: null,
       lookups: 0, rows: 0, tier3Lookups: 0,
       startedAt: this.now().toISOString(), listsDoneAt: null, checksDoneAt: null, finishedAt: null,
     };
@@ -232,7 +240,7 @@ export class StoreChecker {
       if (!state.feeds) {
         const jobs = (await this.departmentCategories(config))
           .flatMap(({ department, category }) => FEED_OFFERS.map((offer) => ({ department, category, offer })));
-        this.state = { ...state, feeds: { jobs, index: 0, query: null, pages: 0, items: 0, otherSeller: 0, added: 0, alreadyListed: 0, skipped: 0 } };
+        this.state = { ...state, feeds: { jobs, index: 0, query: null, pages: 0, alreadyListed: 0, ...addCounts({}, {}) } };
         return true;
       }
       const f = state.feeds;
@@ -245,8 +253,7 @@ export class StoreChecker {
           ...state,
           feeds: {
             ...f, index: next ? f.index : f.index + 1, query: next, pages: f.pages + 1,
-            items: f.items + got.items, otherSeller: f.otherSeller + got.otherSeller, added: f.added + got.added,
-            alreadyListed: f.alreadyListed + got.alreadyListed, skipped: f.skipped + got.skipped,
+            ...addCounts(f, got, [...FEED_COUNTS, 'alreadyListed']),
           },
         };
         return true;
@@ -277,8 +284,9 @@ export class StoreChecker {
     if (state.segmentTotal === null) {
       // Fresh deal labels first: the later segments' lists come from them.
       this.refreshDeals();
-      // Ids Walmart's /items refuses are left out, so batches stay full.
-      const ids = this.db.inDepartments(this.retailer, seg.ids(), config.departments).filter((id) => !this.isRefused(id));
+      // Ids Walmart's lookup refuses (online, or with a storeId) are left out, so batches stay full.
+      const scope = seg.online ? 'online' : 'store';
+      const ids = this.db.inDepartments(this.retailer, seg.ids(), config.departments).filter((id) => !this.isRefused(id, scope));
       this.saveList('segment', ids);
       this.state = { ...state, segmentTotal: ids.length, offset: 0 };
       return true;
@@ -327,12 +335,12 @@ export class StoreChecker {
       return true;
     }
     if (!f) {
-      this.state = { ...state, newItems: { jobs: await this.departmentCategories(config), index: 0, query: null, pages: 0, jobPages: 0, items: 0, added: 0, otherSeller: 0, skipped: 0 } };
+      this.state = { ...state, newItems: { jobs: await this.departmentCategories(config), index: 0, query: null, pages: 0, jobPages: 0, ...addCounts({}, {}) } };
       return true;
     }
     const job = f.jobs[f.index];
-    const cursorKey = `newItems:from:${this.retailer}:${job.department}`;
-    const cursor = this.db.getMeta(cursorKey);
+    const cursor = this.meta('newItems:from', job.department);
+    const setCursor = (id) => this.setMeta('newItems:from', id, job.department);
     if (!cursor) {
       const newestListed = f.seek ? null : this.tiers.maxTier3Id(job.department);
       const from = f.seek ?? (newestListed && { start: Number(newestListed), lo: null, hi: null, step: SEEK_FIRST_STEP });
@@ -341,21 +349,22 @@ export class StoreChecker {
         return true;
       }
       const seek = await this.seekNewest(job, from);
-      if (seek.lo !== null && seek.hi !== null && seek.hi - seek.lo <= SEEK_PRECISION) this.db.setMeta(cursorKey, String(seek.lo));
-      this.state = { ...state, newItems: { ...f, seek: this.db.getMeta(cursorKey) ? null : seek, pages: f.pages + 1, seekPages: (f.seekPages ?? 0) + 1 } };
+      const found = seek.lo !== null && seek.hi !== null && seek.hi - seek.lo <= SEEK_PRECISION;
+      if (found) setCursor(String(seek.lo));
+      this.state = { ...state, newItems: { ...f, seek: found ? null : seek, pages: f.pages + 1, seekPages: (f.seekPages ?? 0) + 1 } };
       return true;
     }
     const page = await this.feedPage(f.query ?? { category: job.category, soldByWmt: 'true', lastDoc: cursor });
-    const building = this.db.getMeta(`tier3:building:${this.retailer}`);
+    const building = this.meta('tier3:building');
     const got = this.tiers.addFeedItems(building ? [current, building] : [current], { tier: 3, department: job.department }, page.items,
       { toProduct: this.toProduct, keep: this.keepProduct(config) });
-    if (got.lastListingId && Number(got.lastListingId) > Number(cursor)) this.db.setMeta(cursorKey, got.lastListingId);
+    if (got.lastListingId && Number(got.lastListingId) > Number(cursor)) setCursor(got.lastListingId);
     const done = !page.next || got.lastListingId === null || f.jobPages + 1 >= NEW_ITEM_PAGES;
     this.state = {
       ...state,
       newItems: {
         ...f, index: done ? f.index + 1 : f.index, query: done ? null : page.next, pages: f.pages + 1, jobPages: done ? 0 : f.jobPages + 1,
-        items: f.items + got.items, added: f.added + got.added, otherSeller: f.otherSeller + got.otherSeller, skipped: f.skipped + got.skipped,
+        ...addCounts(f, got),
       },
     };
     return true;
@@ -383,32 +392,9 @@ export class StoreChecker {
     return next;
   }
 
-  /**
-   * One page of the store-brand feeds (config.tier3Brands, sold by Walmart, per
-   * department) into a tier 3 rebuild. Returns false once they're all read.
-   */
-  async brandFeedStep(run, config) {
-    const key = `tier3:brands:${this.retailer}:${run}`;
-    const f = this.db.getMeta(key);
-    if (!f) {
-      const jobs = (await this.departmentCategories(config)).flatMap((d) => config.tier3Brands.map((brand) => ({ ...d, brand })));
-      this.db.setMeta(key, { jobs, index: 0, query: null, pages: 0, items: 0, added: 0, otherSeller: 0, skipped: 0 });
-      return true;
-    }
-    if (f.index >= f.jobs.length || f.pages >= MAX_BRAND_PAGES) return false;
-    const job = f.jobs[f.index];
-    const page = await this.feedPage(f.query ?? { category: job.category, brand: job.brand, soldByWmt: 'true' });
-    const got = this.tiers.addFeedItems(run, { tier: 3, department: job.department }, page.items, { toProduct: this.toProduct, keep: this.keepProduct(config) });
-    this.db.setMeta(key, {
-      ...f, index: page.next ? f.index : f.index + 1, query: page.next, pages: f.pages + 1,
-      items: f.items + got.items, added: f.added + got.added, otherSeller: f.otherSeller + got.otherSeller, skipped: f.skipped + got.skipped,
-    });
-    return true;
-  }
-
   /** One search page of the weekly tier 3 rebuild; then the new list becomes current. */
   async tier3BuildStep(state, config) {
-    const run = this.db.getMeta(`tier3:building:${this.retailer}`);
+    const run = this.meta('tier3:building');
     if (!run) {
       this.state = { ...state, phase: 'tier3' };
       return true;
@@ -416,12 +402,11 @@ export class StoreChecker {
     if (this.pastEnd(config)) return this.finish(state);
     // Once per rebuild: also search every subcategory of the departments by name
     // (queued after the department searches; the queue survives restarts).
-    const subKey = `tier3:subcats:${this.retailer}:${run}`;
-    if (config.tier3Subcategories && this.db.getMeta(subKey) == null) {
+    if (config.tier3Subcategories && this.meta('tier3:subcats', run) == null) {
       const n = this.tiers.enqueueSubcategories(run, {
         tier: 3, taxonomy: await this.source.taxonomy(), departments: config.departments, baseFilters: config.baseFilters,
       });
-      this.db.setMeta(subKey, n);
+      this.setMeta('tier3:subcats', n, run);
       return true;
     }
     const job = this.tiers.nextJob(run);
@@ -430,15 +415,11 @@ export class StoreChecker {
       this.state = { ...state, searches: state.searches + 1 };
       return true;
     }
-    if (config.tier3Brands.length && await this.brandFeedStep(run, config)) return true;
     const carriedOver = this.tiers.carryOverShelfItems(this.tiers.builtRun(3), run);
-    this.db.setMeta(`tier3:lastBuild:${this.retailer}`, {
-      run, items: this.tiers.count(3, run), carriedOver, brandFeeds: this.db.getMeta(`tier3:brands:${this.retailer}:${run}`), finishedAt: this.now().toISOString(),
-    });
-    this.db.setMeta(`tier3:brands:${this.retailer}:${run}`, null);
+    this.setMeta('tier3:lastBuild', { run, items: this.tiers.count(3, run), carriedOver, finishedAt: this.now().toISOString() });
     this.tiers.markBuilt(3, run);
-    this.db.setMeta(`tier3:building:${this.retailer}`, null);
-    this.db.setMeta(`tier3:cursor:${this.retailer}`, '');
+    this.setMeta('tier3:building', null);
+    this.setMeta('tier3:cursor', '');
     this.state = { ...state, phase: 'tier3' };
     return true;
   }
@@ -449,7 +430,7 @@ export class StoreChecker {
     if (this.pastEnd(config) || !daily.length) return this.finish(state);
     let slice = state.tier3Slice;
     if (!slice || slice.storeIndex >= daily.length) {
-      const ids = this.tier3Ids(this.db.getMeta(`tier3:cursor:${this.retailer}`) ?? '', config);
+      const ids = this.tier3Ids(this.meta('tier3:cursor') ?? '', config);
       if (!ids.length) return this.finish(state);
       slice = { ids, storeIndex: 0 };
     }
@@ -457,7 +438,7 @@ export class StoreChecker {
     await this.db.ensureOnlineLookups(this.retailer, slice.ids, state.day, this.source);
     const lookup = await this.source.storeLookup(slice.ids, storeId);
     const saved = this.db.recordStoreLookup(this.retailer, storeId, lookup, state.day);
-    // Items Walmart's lookup doesn't know at all (old, removed listings) leave the tier 3 list.
+    // Items Walmart's store lookup doesn't know (old, removed listings) leave the tier 3 list.
     if (lookup.missing?.length) this.tiers.dropFromTier3(lookup.missing);
     this.state = {
       ...state, tier3Slice: { ...slice, storeIndex: slice.storeIndex + 1 },
@@ -470,8 +451,8 @@ export class StoreChecker {
 
   /**
    * The next BATCH tier 3 items after the cursor that are worth a store
-   * lookup (in the settings' departments, not online only), wrapping around
-   * at the end of the list. Moves the cursor.
+   * lookup (in the settings' departments, not online only, not refused by
+   * Walmart's store lookup), wrapping around at the end of the list. Moves the cursor.
    */
   tier3Ids(cursor, config) {
     const ids = [];
@@ -495,24 +476,23 @@ export class StoreChecker {
       if (ids.length < BATCH) at = candidates.at(-1);
       if (wrapped && cursor && at >= cursor) break;
     }
-    if (ids.length) this.db.setMeta(`tier3:cursor:${this.retailer}`, ids.at(-1));
+    if (ids.length) this.setMeta('tier3:cursor', ids.at(-1));
     return ids;
   }
 
   /** After checks: rebuild tier 3 on its day (or continue a rebuild), else go straight to tier 3 slices. */
   tier3Phase(state, config) {
-    const key = `tier3:building:${this.retailer}`;
-    const building = this.db.getMeta(key);
-    const lastStarted = this.db.getMeta(`tier3:lastStarted:${this.retailer}`);
+    const building = this.meta('tier3:building');
+    const lastStarted = this.meta('tier3:lastStarted');
     const due = StoreChecker.weekdayOf(state.day) === config.schedule.tier3RebuildDay && lastStarted !== state.day;
     const neverBuilt = !this.tiers.builtRun(3) && !building;
     if (!building && (due || neverBuilt)) {
       const run = `${state.day}:t3`;
       this.queueSearches(run, config, [{ tier: 3, filterSets: [[]] }]);
-      this.db.setMeta(key, run);
-      this.db.setMeta(`tier3:lastStarted:${this.retailer}`, state.day);
+      this.setMeta('tier3:building', run);
+      this.setMeta('tier3:lastStarted', state.day);
     }
-    return this.db.getMeta(key) ? 'tier3build' : 'tier3';
+    return this.meta('tier3:building') ? 'tier3build' : 'tier3';
   }
 
   /** End the day's cycle. Returns false (nothing more to do today). */
@@ -548,7 +528,7 @@ export class StoreChecker {
     if (!s) return { state: 'not started yet' };
     const { config } = this.loadConfig();
     const segs = config ? this.segments(s, config).map((x) => x.name) : [];
-    const building = this.db.getMeta(`tier3:building:${this.retailer}`);
+    const building = this.meta('tier3:building');
     return {
       day: s.day,
       phase: s.phase,
@@ -577,11 +557,11 @@ export class StoreChecker {
         listItems: this.tiers.count(3),
         rebuilding: building ? {
           run: building, queued: this.tiers.queueSize(building), found: this.tiers.count(3, building),
-          subcategories: this.db.getMeta(`tier3:subcats:${this.retailer}:${building}`),
-          brandFeeds: summarizeFeeds(this.db.getMeta(`tier3:brands:${this.retailer}:${building}`)),
+          subcategories: this.meta('tier3:subcats', building),
         } : null,
-        lastBuild: (({ brandFeeds, ...b } = {}) => (b.run ? { ...b, brandFeeds: summarizeFeeds(brandFeeds) } : null))(this.db.getMeta(`tier3:lastBuild:${this.retailer}`) ?? undefined),
-        cursor: this.db.getMeta(`tier3:cursor:${this.retailer}`), lookupsToday: s.tier3Lookups,
+        // Builds before Dec 2026 also saved their brand feeds' counts; brand feeds are gone.
+        lastBuild: (({ brandFeeds, ...b } = {}) => (b.run ? b : null))(this.meta('tier3:lastBuild') ?? undefined),
+        cursor: this.meta('tier3:cursor'), lookupsToday: s.tier3Lookups,
       },
       storePricesSaved: s.rows,
       startedAt: s.startedAt,

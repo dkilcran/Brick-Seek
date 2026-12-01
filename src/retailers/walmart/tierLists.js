@@ -12,6 +12,10 @@
 // there a page that finds nothing new ends its search: its later pages and
 // narrower searches are dropped.
 
+import { transaction } from '../../lib/priceTracker.js';
+import { isWalmartSeller } from './liveSource.js';
+import { SOLD_BY_WALMART } from './storePrices.js';
+
 export const PAGE = 25;
 export const CAP = 1000; // Walmart: "Start should be less than 1000"
 const FIRST_BANDS = [[0, 5], [5, 10], [10, 20], [20, 50], [50, 100], [100, 200], [200, 500], [500, 100000]];
@@ -102,19 +106,14 @@ export class TierStore {
    */
   enqueueSubcategories(run, { tier, taxonomy, departments, baseFilters }) {
     let n = 0;
-    this.db.exec('BEGIN');
-    try {
+    transaction(this.db, () => {
       for (const dept of taxonomy.filter((c) => departments.includes(c.name))) {
         for (const subcat of (dept.children ?? []).filter((c) => c.id && !NOT_SUBCATEGORY.test(c.name))) {
           this.enqueue(run, { tier, department: dept.name, query: subcat.name, filters: [...baseFilters], category: subcat.id });
           n += 1;
         }
       }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
     return n;
   }
 
@@ -123,8 +122,7 @@ export class TierStore {
    * @param {{ tier: number, filterSets: string[][] }[]} tiers
    */
   startRun(run, { tiers, departments, queriesFor, baseFilters }) {
-    this.db.exec('BEGIN');
-    try {
+    transaction(this.db, () => {
       for (const { tier, filterSets } of tiers) {
         for (const department of departments) {
           for (const query of queriesFor(department)) {
@@ -132,11 +130,7 @@ export class TierStore {
           }
         }
       }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
   }
 
   nextJob(run) {
@@ -157,7 +151,7 @@ export class TierStore {
    * pages, or narrower searches when there are more than 1,000 results).
    * @param {{ searchPage }} source  WalmartLiveSource
    * @param {{ keep?: (product) => boolean }} opts  e.g. only the departments in the settings
-   * @returns {Promise<{ found: number, total: number }>}
+   * @returns {Promise<{ found: number, added?: number, total: number, skipped?: string }>}
    */
   async runJob(run, job, source, { keep = () => true } = {}) {
     let result;
@@ -173,8 +167,7 @@ export class TierStore {
     // Searches for one department also return items from others (e.g. clothing for "seasonal").
     const products = result.products.filter(keep);
     let added = 0;
-    this.db.exec('BEGIN');
-    try {
+    transaction(this.db, () => {
       for (const p of products) {
         added += this.insertItem.run(this.retailer, job.tier, run, p.id, job.department, offerOf(job.filters)).changes;
         // The search only returns Walmart-sold items, so its price is Walmart's online price.
@@ -185,11 +178,7 @@ export class TierStore {
       if (job.start === 1 && !exhausted) this.planFollowUps(run, job, total);
       if (exhausted && job.start > 1) this.dropLaterPages(run, job);
       this.db.prepare('DELETE FROM search_queue WHERE id = ?').run(job.id);
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
     return { found: products.length, added, total };
   }
 
@@ -268,7 +257,7 @@ export class TierStore {
       SELECT t.retailer, 3, :to, t.item_id, t.department, NULL FROM tier_items t
       WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from AND EXISTS (
         SELECT 1 FROM store_latest l WHERE l.retailer = t.retailer AND l.item_id = t.item_id
-          AND l.price > 0 AND lower(l.seller) IN ('walmart', 'walmart.com'))`)
+          AND l.price > 0 AND lower(l.seller) ${SOLD_BY_WALMART})`)
       .run({ retailer: this.retailer, from: fromRun, to: toRun }).changes;
   }
 
@@ -303,13 +292,11 @@ export class TierStore {
     const run = targets[0];
     const has = this.db.prepare('SELECT 1 FROM tier_items WHERE retailer = ? AND tier = ? AND run = ? AND item_id = ?');
     const out = { items: 0, otherSeller: 0, added: 0, alreadyListed: 0, skipped: 0, notListings: 0, lastListingId: null };
-    this.db.exec('BEGIN');
-    try {
+    transaction(this.db, () => {
       for (const item of items ?? []) {
         if (!item?.itemId) continue;
         out.items += 1;
-        const seller = String(item.sellerInfo ?? '').trim();
-        if ((seller && !/^walmart(\.com)?$/i.test(seller)) || item.marketplace === true) { out.otherSeller += 1; continue; }
+        if (!isWalmartSeller(item)) { out.otherSeller += 1; continue; }
         const p = toProduct(item);
         const listing = isShelfListing(item);
         if (tier === 3 && !listing) { out.notListings += 1; continue; }
@@ -321,11 +308,7 @@ export class TierStore {
         if (tier <= 2) this.saveProduct(run, p);
         if (p.price > 0) this.store.saveOnlinePrice(this.retailer, p.id, p.price, run.slice(0, 10));
       }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
     return out;
   }
 

@@ -1,62 +1,34 @@
 # To do
 
-## Handoff (Nov 21, 2026): read this first in a new session
+## Handoff (Dec 1, 2026): read this first in a new session
 
-The previous session got long, so work continues in a new one. Everything it
-learned is in `CLAUDE.md` (data-source notes), `config/README.md` (schedule,
-settings, deal-label rules) and the code. Live state on Nov 21, 18:50 UTC:
+Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
+(schedule, settings, deal-label rules) and the code. State on Dec 1:
 
-- **Daily cycle was stuck Nov 20-21.** From Nov 20 Walmart refuses some item
-  lookups with 400 "The items that you're trying to access are excluded from
-  our API" (code 4035), and one refused id failed its whole 20-item batch,
-  retried every minute. Fixed (`lookupItems` in `liveSource.js` splits a
-  refused batch and skips refused ids); Nov 20's checks resumed at segment 3
-  of 5 and run slowly while refused ids are found (first 2 minutes: 40 of 60
-  requests refused, 27 refused ids). Nov 21's cycle starts after they finish.
-- **Next fixes (start here):**
-  1. Check `/api/walmart/store-check`: `day`, `phase`, `lastError`, and
-     `walmartLastHour` (requests, `rateLimited`, `refused`,
-     `refusedIdsSkipped`). The cycle should reach `done` and a new `day`.
-  2. Done Nov 21: refused ids are saved (`store_items.refused_date`), skipped
-     for 30 days (then tried again), and left out of new tier lists, check
-     segments and Tier 3 batches. The deploy relearned the ids once.
-  3. Find out which items Walmart excludes (a category or brand?) and note it
-     in `CLAUDE.md`: `/api/walmart/store-check` now has `refusedIds` (total,
-     `byDay`, `byDepartment`, sample titles). Read it once a few hundred are saved.
-- **Unconfirmed store answers (Nov 19-20):** store answers identical to the
-  online lookup are saved `confirmed = 0` and shown "not confirmed in store";
-  "Check store" on one such row asks SerpApi about pickup (150 a month,
-  3 used). Watch Tier 3 throughput: store checks now do one online lookup per
-  20 items first.
-- **Weekly Tier 3 rebuild** (Mondays): the first with subcategories ran Nov
-  16-17 (68,542 items incl. ~14,350 brand-feed items being dropped as Walmart
-  doesn't know them; 47,560 on Nov 21). Brand feeds are off; a Tier 3 search
-  now stops at a page with nothing new.
-- **Nightly new listings**: worked Nov 17 (47 added); confirm `newItems.added`
+- **Daily cycle:** on time (Nov 23: checks done 7:20am, day done 8pm), no
+  errors, nothing rate-limited. Tier 3 rebuild on Nov 23 finished in one
+  morning: 50,237 items (6,614 carried over); 44,778 listed on Dec 1.
+- **Refused ids, fixed Dec 1:** until then one refused list served both
+  lookups, and nearly all refusals came from the online lookup that runs
+  before each store lookup ("Results not found" online). So items Walmart.com
+  no longer knows but stores still carry were skipped at every store, and
+  dropped from tier 3 (~8,400 ids). Now online and store refusals are kept
+  apart (`refused_date` / `store_refused_date`); the 8,428 saved Nov 21-Dec 1
+  count as online only, so store lookups try them again (expect a burst of
+  store refusals being learned). Next Monday's rebuild restores dropped
+  tier 3 items Walmart's search still lists. Watch `/store-check`:
+  `refusedIds.store` and `walmartLastHour.refusedIdsSkipped`.
+- **Nightly new listings:** Nov 23 added only 1 of 1,256 (they ran before the
+  rebuild finished, so most were listed already). Confirm `newItems.added`
   stays above 0 most nights.
+- **Unconfirmed store answers:** store answers identical to the same day's
+  online lookup are saved `confirmed = 0` ("not confirmed in store"); "Check
+  store" on one such row asks SerpApi about pickup (150 a month).
 - Tools: `scripts/perf.mjs` (time queries at production size) and
   `scripts/boot-test.sh [commit]` (boot on an older commit's database).
-
-### The Monday check-in: ask the owner whether to set it up again
-
-The previous session had a scheduled check-in for **Monday Nov 23, 8:15pm
-Chicago** (after the 8pm end of the day's checks). It was removed with the
-handoff, because it would have woken the old session.
-
-- **What it did:** read `/api/walmart/store-check` and reported: did the
-  weekly Tier 3 rebuild finish that day (`tier3.lastBuild.finishedAt`, its
-  `items` vs last week's 68,542, `carriedOver`), or how far it got
-  (`tier3.rebuilding`: queued, found); whether Tier 3 store lookups resumed;
-  `newItems.added`; `lastError`; and whether the morning checks finished on
-  time. Fix bugs if found, then report briefly.
-- **Why:** it's the second rebuild, the first with "a search page that finds
-  nothing new ends that search" and with brand feeds off. The first rebuild
-  ran two days and paused Tier 3 store checks meanwhile; this one should
-  finish Monday.
-- **Ask the owner** whether to set it up again, and how: wake this session
-  (its report lands in the conversation), or start a fresh session each time
-  that writes its report to a `STATUS.md` on a separate `status` branch
-  (Render deploys only `main`, so no restart) for the main session to read.
+- **Scheduled check-ins** in a fresh session can't push unless the repo is
+  attached to the scheduled task (Nov 23's report was lost that way); create
+  them from a session that has the repo, or on claude.ai with the repo as a source.
 
 ## Waiting on the owner
 

@@ -2,6 +2,8 @@
 // store checks (storeChecker.js) save what Walmart's item lookup returns for
 // each store; pages read the small precomputed tables. Synchronous SQLite
 // blocks the server, so everything a page calls here is an indexed lookup.
+import { transaction } from '../../lib/priceTracker.js';
+import { isoDay } from '../../lib/scanSchedule.js';
 
 const PRICE_DAYS = 14; // store prices older than this aren't shown, and history is pruned
 /** A store price at least this far below the item's highest valid store price is a Markdown. */
@@ -10,10 +12,13 @@ const MARKDOWN_GAP = 0.1;
 const MARKDOWN_RULES = '5';
 const VERIFIED_DAYS = 7; // how long a walmart.com pickup check stands in for the store lookup
 const REFUSED_DAYS = 30; // how long an id Walmart's /items refused is skipped before it's tried again
-const SOLD_BY_WALMART = "IN ('walmart', 'walmart.com')";
+/** SQL test of lower(seller): Walmart itself sells it. */
+export const SOLD_BY_WALMART = "IN ('walmart', 'walmart.com')";
+/** store_items column holding the day Walmart's /items refused an id, per lookup scope (see liveSource lookupItems). */
+const REFUSED_COLUMN = { online: 'refused_date', store: 'store_refused_date' };
 
-const dayBefore = (now, days) => new Date(now - days * 86400000).toISOString().slice(0, 10);
-const dayAfter = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+const dayBefore = (now, days) => isoDay(now - days * 86400000);
+const dayAfter = (day) => isoDay(Date.parse(`${day}T00:00:00Z`) + 86400000);
 const flag = (v) => (v == null ? null : v ? 1 : 0);
 
 export class StorePrices {
@@ -66,7 +71,8 @@ export class StorePrices {
         online_available INTEGER,   -- 1/0: available on Walmart.com (online lookup)
         online_lookup_date TEXT,    -- day of the last online lookup
         online_signature TEXT,      -- that lookup's answer (see liveSource offerSignature)
-        refused_date TEXT,          -- day Walmart's /items refused this id (400: excluded from the API, or unknown)
+        refused_date TEXT,          -- day Walmart's /items refused this id without a storeId (400: not found, or excluded from the API)
+        store_refused_date TEXT,    -- the same with a storeId
         PRIMARY KEY (retailer, item_id)
       ) WITHOUT ROWID;
       -- Walmart's store list per ZIP (stores rarely change), so pages don't wait on Walmart.
@@ -90,10 +96,13 @@ export class StorePrices {
     for (const [table, column, type] of [['store_prices', 'rollback', 'INTEGER'], ['store_latest', 'rollback', 'INTEGER'],
       ['store_prices', 'confirmed', 'INTEGER'], ['store_latest', 'confirmed', 'INTEGER'], ['store_markdowns', 'confirmed', 'INTEGER'],
       ['store_items', 'online_signature', 'TEXT'], ['store_latest', 'verified_on', 'TEXT'], ['store_latest', 'verified_pickup', 'INTEGER'],
-      ['store_latest', 'verified_aisle', 'TEXT'], ['store_items', 'refused_date', 'TEXT']]) {
+      ['store_latest', 'verified_aisle', 'TEXT'], ['store_items', 'refused_date', 'TEXT'], ['store_items', 'store_refused_date', 'TEXT']]) {
       if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     }
-    db.exec('CREATE INDEX IF NOT EXISTS store_items_refused ON store_items (retailer, refused_date) WHERE refused_date IS NOT NULL');
+    for (const column of Object.values(REFUSED_COLUMN)) {
+      db.exec(`CREATE INDEX IF NOT EXISTS store_items_${column} ON store_items (retailer, ${column}) WHERE ${column} IS NOT NULL`);
+    }
+    db.exec('DROP INDEX IF EXISTS store_items_refused'); // Nov 21's index, now store_items_refused_date
     const priceCols = '(retailer, store_id, item_id, date, price, was_price, in_stock, seller, clearance, rollback, confirmed)';
     const priceUpdates = (table, { inStock = 'excluded.in_stock', confirmed = 'excluded.confirmed' } = {}) => `price = excluded.price,
       was_price = excluded.was_price, in_stock = ${inStock}, seller = excluded.seller,
@@ -137,11 +146,10 @@ export class StorePrices {
   /**
    * Save what a store lookup returned: item details, and each price (the
    * current-price table always; the change log only when something changed).
-   * @param {{ itemId, title?, imageUrl?, category?, listPrice?, price, wasPrice?, clearance?, inStock?, seller }[]} rows
+   * @param {{ itemId, title?, imageUrl?, category?, listPrice?, price, wasPrice?, clearance?, rollback?, confirmed?, inStock?, seller }[]} rows
    */
-  recordStorePrices(retailer, storeId, rows, date = new Date().toISOString().slice(0, 10)) {
-    this.db.exec('BEGIN');
-    try {
+  recordStorePrices(retailer, storeId, rows, date = isoDay()) {
+    transaction(this.db, () => {
       for (const r of rows) {
         const id = String(r.itemId);
         this.upsertItem.run(retailer, id, r.title ?? null, r.imageUrl ?? null, r.category ?? null);
@@ -154,11 +162,7 @@ export class StorePrices {
         if (!same) this.upsertPrice.run(...values);
         this.upsertLatest.run(...values);
       }
-      this.db.exec('COMMIT');
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
   }
 
   /**
@@ -240,27 +244,37 @@ export class StorePrices {
     this.onlineVersion += 1;
   }
 
-  /** Remember that Walmart's /items refused an id, so later lookups (and restarts) skip it. */
-  markRefused(retailer, id, date) {
-    this.setRefused ??= this.db.prepare(`INSERT INTO store_items (retailer, item_id, refused_date) VALUES (?, ?, ?)
-      ON CONFLICT (retailer, item_id) DO UPDATE SET refused_date = excluded.refused_date`);
-    this.setRefused.run(retailer, String(id), date);
+  /**
+   * Remember that Walmart's /items refused an id in a scope ('online': without
+   * a storeId, 'store': with one), so later lookups (and restarts) skip it.
+   */
+  markRefused(retailer, id, date, scope = 'store') {
+    const column = REFUSED_COLUMN[scope];
+    this.db.prepare(`INSERT INTO store_items (retailer, item_id, ${column}) VALUES (?, ?, ?)
+      ON CONFLICT (retailer, item_id) DO UPDATE SET ${column} = excluded.${column}`).run(retailer, String(id), date);
   }
 
-  /** Ids Walmart refused within the last `days` days (older ones are tried again). */
-  refusedIds(retailer, { days = REFUSED_DAYS, today = new Date().toISOString().slice(0, 10) } = {}) {
-    return this.db.prepare(`SELECT item_id FROM store_items WHERE retailer = ? AND refused_date >= date(?, '-${Number(days)} days')`)
+  /** Ids Walmart refused in a scope within the last `days` days (older ones are tried again). */
+  refusedIds(retailer, scope = 'store', { days = REFUSED_DAYS, today = isoDay() } = {}) {
+    const column = REFUSED_COLUMN[scope];
+    return this.db.prepare(`SELECT item_id FROM store_items WHERE retailer = ? AND ${column} >= date(?, '-${Number(days)} days')`)
       .all(retailer, today).map((r) => r.item_id);
   }
 
-  /** Saved refused ids: how many, by department and by day, and a few titles (to see what Walmart excludes). */
-  refusedSummary(retailer, { sample = 15 } = {}) {
-    const rows = this.db.prepare(`SELECT item_id, title, department, refused_date FROM store_items
-      WHERE retailer = ? AND refused_date IS NOT NULL ORDER BY refused_date DESC, item_id`).all(retailer);
-    const tally = (key) => Object.fromEntries([...rows.reduce((m, r) => m.set(r[key] ?? '(unknown)', (m.get(r[key] ?? '(unknown)') ?? 0) + 1), new Map())]
-      .sort((a, b) => b[1] - a[1]));
-    return { total: rows.length, byDay: tally('refused_date'), byDepartment: tally('department'),
-      sample: rows.slice(0, sample).map((r) => ({ id: r.item_id, title: r.title, department: r.department })) };
+  /** Saved refused ids per scope: how many, by department and by day, and a few titles (to see what Walmart refuses). */
+  refusedSummary(retailer, { sample = 10 } = {}) {
+    const summary = (column) => {
+      const rows = this.db.prepare(`SELECT item_id, title, department, ${column} day FROM store_items
+        WHERE retailer = ? AND ${column} IS NOT NULL ORDER BY ${column} DESC, item_id`).all(retailer);
+      const tally = (key) => {
+        const counts = new Map();
+        for (const r of rows) counts.set(r[key] ?? '(unknown)', (counts.get(r[key] ?? '(unknown)') ?? 0) + 1);
+        return Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]));
+      };
+      return { total: rows.length, byDay: tally('day'), byDepartment: tally('department'),
+        sample: rows.slice(0, sample).map((r) => ({ id: r.item_id, title: r.title, department: r.department })) };
+    };
+    return Object.fromEntries(Object.entries(REFUSED_COLUMN).map(([scope, column]) => [scope, summary(column)]));
   }
 
   /** Forget items' current store prices everywhere (e.g. Walmart sells them online only). */
@@ -317,8 +331,7 @@ export class StorePrices {
     const offers = tier2Run
       ? "SELECT item_id, MAX(COALESCE(offer, 'offer')) offer FROM tier_items WHERE retailer = :retailer AND tier = 2 AND run = :run GROUP BY item_id"
       : 'SELECT NULL item_id, NULL offer WHERE 0';
-    this.db.exec('BEGIN');
-    try {
+    transaction(this.db, () => {
       this.db.prepare('DELETE FROM store_markdowns WHERE retailer = ?').run(retailer);
       this.db.prepare(`INSERT INTO store_markdowns (retailer, store_id, item_id, date, price, ref_price, was_price, in_stock, confirmed, kind)
         WITH
@@ -383,12 +396,8 @@ export class StorePrices {
           CASE WHEN was_price > price THEN was_price END, in_stock, confirmed, kind
         FROM labeled WHERE kind IS NOT NULL`)
         .run({ retailer, since, gap, ...(tier2Run ? { run: tier2Run } : {}) });
-      this.db.exec('COMMIT');
-      this.markdownVersion += 1;
-    } catch (err) {
-      this.db.exec('ROLLBACK');
-      throw err;
-    }
+    });
+    this.markdownVersion += 1;
     this.onRefresh?.();
   }
 
@@ -585,21 +594,25 @@ export class StorePrices {
 
   /** Database file size in MB. */
   sizeMb() {
-    const { page_count: pages } = this.db.prepare('PRAGMA page_count').get();
-    const { page_size: size } = this.db.prepare('PRAGMA page_size').get();
-    return Math.round((pages * size) / 1048576);
+    return this.pagesMb('page_count');
   }
 
   /** Space inside the database file that's free for reuse (after deletes), in MB. */
   freeMb() {
-    const { freelist_count: free } = this.db.prepare('PRAGMA freelist_count').get();
+    return this.pagesMb('freelist_count');
+  }
+
+  /** A page-count pragma (page_count, freelist_count) in MB. */
+  pagesMb(pragma) {
+    const pages = Object.values(this.db.prepare(`PRAGMA ${pragma}`).get())[0];
     const { page_size: size } = this.db.prepare('PRAGMA page_size').get();
-    return Math.round((free * size) / 1048576);
+    return Math.round((pages * size) / 1048576);
   }
 
   /**
-   * One-time cleanup of tables and settings left by removed features (SerpApi
-   * searches, the bulk deal pool, discovery statistics, feed measurements).
+   * Cleanup of tables and settings left by removed features (SerpApi searches,
+   * the bulk deal pool, discovery statistics, feed measurements, brand feeds);
+   * runs at every start and does nothing once they're gone.
    */
   dropLegacy() {
     this.db.exec(`
@@ -608,6 +621,7 @@ export class StorePrices {
       DROP TABLE IF EXISTS saved_pools;
       DROP TABLE IF EXISTS item_checks;
       DELETE FROM store_scan_meta WHERE key LIKE 'markedDown:%' OR key LIKE 'feedMeasure:%' OR key LIKE 'newItems:cursor:%' OR key LIKE 'newItems:after:%'
+        OR key LIKE 'tier3:brands:%'
         OR key IN ('startedAt', 'testedSettings', 'lastRunSummary', 'sampleResult', 'inspectResults', 'inspectDone', 'sweepDone');
     `);
   }

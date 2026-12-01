@@ -86,10 +86,17 @@
   answers equal online; SerpApi pickup at that store: 2 of 10 vs 5 of 5 for
   answers that differ. So an answer identical to the same day's online lookup
   is saved `confirmed = 0` and shown "not confirmed in store".
-- **`/items` refuses some items since Nov 20**: 400 code 4035 "The items that
-  you're trying to access are excluded from our API", failing the whole
-  request (also "not found" 400s). `lookupItems` splits such a request and
-  skips refused ids; which items are excluded isn't known yet.
+- **`/items` refuses some ids with a 400 that fails the whole request**: code
+  4035 "The items that you're trying to access are excluded from our API"
+  (since Nov 20) or 6001 "Results not found". `lookupItems` splits such a
+  request and saves the refused ids (`store_items.refused_date` without a
+  storeId, `store_refused_date` with one; retried after 30 days). Nearly all
+  are 6001, and "not found" online doesn't mean not found in stores (Dec 1:
+  a Halloween tong set unknown online, $4.97 with `storeId=573`); a 6001
+  with a storeId held at every store tried (5 ids x 4 stores). So 6001 is
+  kept per scope; 4035 counts for both. On Nov 24, 8,084 were refused online
+  (Food 3,015, then Party & Occasions, Arts & Crafts, Home; Hallmark cards and
+  seasonal items stand out): no single department or brand.
 - **`/items` with `storeId` leaves out ids Walmart doesn't know** (old,
   removed listings); an item not carried at that store still answers
   (e.g. "Not available").

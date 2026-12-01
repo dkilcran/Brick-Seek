@@ -4,6 +4,7 @@ import { isValidZip } from './lib/geo.js';
 import { summarizeAvailability, isSoldByRetailer } from './retailers/RetailerAdapter.js';
 import { filterCards, sortCards } from './lib/allDeals.js';
 import { isShelfListing } from './retailers/walmart/tierLists.js';
+import { nextPageQuery } from './retailers/walmart/liveSource.js';
 import { DEFAULT_SCAN_CONFIG_PATH, describeScanConfig, loadScanConfig } from './lib/scanConfig.js';
 
 export class HttpError extends Error {
@@ -23,6 +24,13 @@ function requireZip(zip) {
   if (!isValidZip(zip)) throw new HttpError(400, 'A valid 5-digit ZIP code is required');
   return zip;
 }
+
+function requireItemId(id) {
+  if (!/^\d{1,15}$/.test(id)) throw new HttpError(400, 'Item id should be a number');
+  return id;
+}
+
+const isStoreId = (id) => /^\d{1,6}$/.test(id ?? '');
 
 function clampInt(value, fallback, min, max) {
   const n = Number.parseInt(value, 10);
@@ -103,8 +111,8 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
     ['GET', '/api/:retailer/products/:id/check-store', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
       const storeId = query.get('store') ?? '';
-      if (!/^\d{1,6}$/.test(storeId)) throw new HttpError(400, 'store should be a store number');
-      if (!/^\d{1,15}$/.test(params.id)) throw new HttpError(400, 'Item id should be a number');
+      if (!isStoreId(storeId)) throw new HttpError(400, 'store should be a store number');
+      requireItemId(params.id);
       // verify=1 (one store at a time): an unconfirmed answer is checked against walmart.com's pickup.
       const result = await adapter.checkStore?.(params.id, storeId, { verify: query.get('verify') === '1' }); // 429 over the hourly cap
       if (!result) throw new HttpError(501, `${adapter.name} store checks need live mode`);
@@ -171,9 +179,9 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
     ['GET', '/api/:retailer/debug/item/:id', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
       if (!adapter.source?.rawItem) throw new HttpError(501, 'Live mode only');
-      if (!/^\d{1,15}$/.test(params.id)) throw new HttpError(400, 'Item id should be a number');
+      requireItemId(params.id);
       const storeId = query.get('storeId');
-      const lookup = storeId && /^\d{1,6}$/.test(storeId) ? { storeId } : {};
+      const lookup = isStoreId(storeId) ? { storeId } : {};
       return { params: lookup, affiliate: await adapter.source.rawItem(params.id, { params: lookup, batch: query.get('batch') === '1' }) };
     }],
 
@@ -208,7 +216,7 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
         ...(query.get('fields') === '1' ? {
           fields: items.reduce((m, i) => { for (const k of Object.keys(i)) m[k] = (m[k] ?? 0) + 1; return m; }, {}),
           values: Object.fromEntries(['offerType', 'availableOnline', 'marketplace', 'brandName'].map((f) => [f, count((i) => String(i[f]))])),
-          nextPageParams: data?.nextPage ? Object.fromEntries(new URL(data.nextPage, 'https://x.invalid').searchParams) : null,
+          nextPageParams: data?.nextPage ? nextPageQuery(data.nextPage) : null,
         } : {}),
         // Search facets (when facet=on): name and its top values with counts.
         facets: (data?.facets ?? []).map((f) => ({
@@ -229,9 +237,9 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
         const a = await (await fetch(`https://serpapi.com/account.json?api_key=${encodeURIComponent(key)}`)).json();
         return { plan: a.plan_name, searchesPerMonth: a.searches_per_month, searchesLeft: a.plan_searches_left ?? a.total_searches_left, thisMonth: a.this_month_usage };
       }
-      if (!/^\d{1,15}$/.test(params.id)) throw new HttpError(400, 'Item id should be a number');
+      requireItemId(params.id);
       const store = query.get('store') ?? '';
-      if (store && !/^\d{1,6}$/.test(store)) throw new HttpError(400, 'store should be a store number');
+      if (store && !isStoreId(store)) throw new HttpError(400, 'store should be a store number');
       const url = new URL('https://serpapi.com/search.json');
       for (const [k, v] of Object.entries({ engine: 'walmart_product', product_id: params.id, store_id: store || undefined, api_key: key })) if (v) url.searchParams.set(k, v);
       const data = await (await fetch(url)).json();

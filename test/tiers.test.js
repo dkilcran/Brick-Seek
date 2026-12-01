@@ -107,7 +107,7 @@ function makeDay({ start, catalog, config: extra = {} }) {
     baseFilters: ['retailer_type:Walmart'],
     tierFilters: { 1: ['special_offers:Clearance'], 2: ['special_offers:Rollback'] },
     schedule: { productListHour: 4, storeChecksHour: 5, endHour: 20, tier3RebuildDay: 'Monday' },
-    dealFeeds: false, tier3Subcategories: false, tier3Brands: [], nightlyNewItems: false, markdownGap: 0.1,
+    dealFeeds: false, tier3Subcategories: false, nightlyNewItems: false, markdownGap: 0.1,
     ...extra,
   };
   const listed = [];
@@ -339,26 +339,19 @@ function withFeeds(day, pageFor) {
   return requests;
 }
 
-test('the tier 3 rebuild reads the store-brand feeds and keeps items already seen on a shelf', async () => {
-  const day = makeDay({ start: '2026-11-02T11:00:00Z', catalog: CATALOG, config: { tier3Brands: ['Mainstays'] } }); // Monday
+test('the tier 3 rebuild keeps items already seen on a shelf', async () => {
+  const day = makeDay({ start: '2026-11-02T11:00:00Z', catalog: CATALOG }); // Monday
   // Last week's list: one item a store check found on a shelf, one never seen in a store.
   day.tiers.insertItem.run('walmart', 3, 'old', 'shelf1', 'Toys', null);
   day.tiers.insertItem.run('walmart', 3, 'old', 'gone1', 'Toys', null);
   day.tiers.markBuilt(3, 'old');
   day.db.recordStorePrices('walmart', 'A', [{ itemId: 'shelf1', price: 4, seller: 'Walmart.com', inStock: true }], '2026-11-01');
-  const requests = withFeeds(day, (q) => ({
-    'Mainstays:': { items: [{ itemId: 701, name: 'Mainstays lamp', salePrice: 9 }, { itemId: 703, name: 'Episode' }], nextPage: '/v1/paginated/items?category=4171&brand=Mainstays&soldByWmt=true&lastDoc=703&publisherId=1' },
-    'Mainstays:703': { items: [{ itemId: 702, name: 'Mainstays rug', salePrice: 20 }, { itemId: 704, name: 'Seller', salePrice: 1, sellerInfo: 'Toy Co' }] },
-  })[`${q.brand}:${q.lastDoc ?? ''}`]);
   await day.runUntilIdle();
-  assert.deepEqual(requests.map((q) => [q.category, q.brand, q.lastDoc ?? null]), [['4171', 'Mainstays', null], ['4171', 'Mainstays', '703']]);
-  assert.equal(requests[1].publisherId, undefined);
   const ids = day.tiers.itemIds(3);
-  for (const id of ['701', '702', 'shelf1', 'x1']) assert.ok(ids.includes(id), id);
-  for (const id of ['703', '704', 'gone1']) assert.ok(!ids.includes(id), `${id} left out`);
+  for (const id of ['shelf1', 'x1']) assert.ok(ids.includes(id), id);
+  assert.ok(!ids.includes('gone1'), 'gone1 left out');
   const { lastBuild } = day.checker.status().tier3;
   assert.equal(lastBuild.carriedOver, 1);
-  assert.deepEqual(lastBuild.brandFeeds, { feedsDone: 1, feeds: 1, pages: 2, items: 4, added: 2, otherSeller: 1, otherDepartments: 0 });
 });
 
 /** A department feed in item-id order, `size` per page, starting after lastDoc. */

@@ -1,6 +1,10 @@
 // Clock helpers for the daily store-check cycle, which runs on Chicago time.
 
 const TIME_ZONE = 'America/Chicago';
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** A moment's UTC date as YYYY-MM-DD. */
+export const isoDay = (date = new Date()) => new Date(date).toISOString().slice(0, 10);
 
 /** Calendar parts of a moment in the schedule's time zone; hour is fractional (5.5 = 5:30). */
 export function localParts(date, timeZone = TIME_ZONE) {

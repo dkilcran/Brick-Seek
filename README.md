@@ -103,6 +103,7 @@ src/
       storeChecker.js       the daily cycle (lists, store checks, Tier 3)
       tierLists.js          tier 1/2/3 lists and the search queue
       storePrices.js        store prices, online lookups, deal labels
+      serpApi.js            walmart.com pickup at a store (SerpApi), for "Check store"
       demoSource.js, catalog.js, identifiers.js
 public/                     single-page UI (vanilla JS)
 config/store-scan.json      stores, departments, schedule (see config/README.md)
@@ -123,7 +124,7 @@ config/store-scan.json      stores, departments, schedule (see config/README.md)
 | `GET /api/:retailer/stores?zip=` | nearby stores |
 | `GET /api/:retailer/store-check` | progress of the daily cycle |
 | `GET /api/:retailer/scan-config` | the settings, checked against Walmart's departments |
-| `GET /api/:retailer/debug/item/:id?storeId=`, `/debug/feed`, `/debug/taxonomy` | raw Walmart responses, for diagnostics |
+| `GET /api/:retailer/debug/item/:id?storeId=`, `/debug/feed`, `/debug/taxonomy`, `/debug/serp/:id?store=` | raw Walmart (and SerpApi) responses, for diagnostics |
 
 ### Adding a retailer
 

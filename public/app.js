@@ -58,6 +58,24 @@ function initials(name) {
   return esc(name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase());
 }
 
+/** Link to an item's page (with the ZIP, when there is one). */
+const itemHref = (product, zip = state.zip) =>
+  `#/r/${esc(product.retailer)}/item/${encodeURIComponent(product.id)}${zip ? `?zip=${encodeURIComponent(zip)}` : ''}`;
+
+/**
+ * Wire a "Load more" button: while `load` runs it's disabled and says so; an
+ * error goes to `onError`.
+ */
+function loadMoreButton($btn, load, onError) {
+  $btn.addEventListener('click', async () => {
+    $btn.disabled = true;
+    $btn.textContent = 'Loading…';
+    try { await load(); } catch (err) { onError(err); }
+    $btn.disabled = false;
+    $btn.textContent = 'Load more';
+  });
+}
+
 function thumb(product) {
   return `<div class="thumb">${product.imageUrl ? `<img src="${esc(product.imageUrl)}" alt="" loading="lazy">` : initials(product.brand ?? product.name)}</div>`;
 }
@@ -65,8 +83,7 @@ function thumb(product) {
 function productCard(product, { zip } = {}) {
   const { price, msrp: was } = product;
   const off = pctOff(price, was);
-  const href = `#/r/${esc(product.retailer)}/item/${encodeURIComponent(product.id)}${zip ? `?zip=${zip}` : ''}`;
-  return `<a class="card product-card" href="${href}">
+  return `<a class="card product-card" href="${itemHref(product, zip)}">
     ${thumb(product)}
     <div class="name">${esc(product.name)}</div>
     <div class="price-row">
@@ -142,19 +159,11 @@ async function searchView(query) {
     };
     draw();
     $results.querySelector('#search-sort').addEventListener('change', (e) => go('/search', { retailer: r.id, q, sort: e.target.value }));
-    $more.addEventListener('click', async () => {
-      $more.disabled = true;
-      $more.textContent = 'Loading…';
-      try {
-        page = await api(`/api/${r.id}/search?q=${encodeURIComponent(q)}&start=${page.nextStart}`);
-        add(page.products);
-        draw();
-      } catch (err) {
-        $results.querySelector('#found').textContent = err.message;
-      }
-      $more.disabled = false;
-      $more.textContent = 'Load more';
-    });
+    loadMoreButton($more, async () => {
+      page = await api(`/api/${r.id}/search?q=${encodeURIComponent(q)}&start=${page.nextStart}`);
+      add(page.products);
+      draw();
+    }, (err) => { $results.querySelector('#found').textContent = err.message; });
   } catch (err) {
     $results.innerHTML = `<div class="error">${esc(err.message)}</div>`;
   }
@@ -193,14 +202,13 @@ function dealLine(line, where) {
 }
 
 function allDealCard(c) {
-  const href = `#/r/${esc(c.product.retailer)}/item/${encodeURIComponent(c.product.id)}${state.zip ? `?zip=${state.zip}` : ''}`;
   const extras = [
     c.dropPercent >= 1 ? `<span class="badge signal">Dropped ${c.dropPercent}%</span>` : '',
     c.atLowest ? '<span class="badge signal">Lowest price ever</span>' : '',
     !c.soldInStores ? '<span class="badge signal">Online only</span>' : '',
     !c.soldOnline ? '<span class="badge instore">Store only</span>' : '',
   ].filter(Boolean);
-  return `<a class="card product-card" href="${href}">
+  return `<a class="card product-card" href="${itemHref(c.product)}">
     ${thumb(c.product)}
     <div class="name">${esc(c.product.name)}</div>
     ${dealLine(c.online, 'Online')}
@@ -333,13 +341,7 @@ async function allDealsView(mode, query) {
       $more.hidden = !page.hasMore;
     };
     show(first);
-    $more.addEventListener('click', async () => {
-      $more.disabled = true;
-      $more.textContent = 'Loading…';
-      try { show(await loadPage(shown)); } catch (err) { $list.querySelector('#deal-count').textContent = err.message; }
-      $more.disabled = false;
-      $more.textContent = 'Load more';
-    });
+    loadMoreButton($more, async () => show(await loadPage(shown)), (err) => { $list.querySelector('#deal-count').textContent = err.message; });
   } catch (err) {
     $list.innerHTML = `<div class="error">${esc(err.message)}</div>`;
   }
@@ -371,7 +373,7 @@ async function itemView(retailerId, id, query) {
       ({ product } = await api(`/api/${r.id}/products/${encodeURIComponent(id)}`));
     }
   } catch (err) {
-    $app.innerHTML = `<div class="error">${esc(err.message ?? err)}</div>`;
+    $app.innerHTML = `<div class="error">${esc(err.message ?? err)}</div>`; // this page's container, not the current one
     return;
   }
 

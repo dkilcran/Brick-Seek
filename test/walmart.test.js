@@ -207,7 +207,7 @@ test('daily stores every day, plus rotating stores taking turns', () => {
     stores: ['573', '4590', '1599', 'A', 'B', 'C', 'D', 'E'].map((id) => ({ id })),
     dailyStores: ['573', '4590', '1599'], rotatingStoresPerDay: 2,
   };
-  const plans = ['2026-11-01', '2026-11-02', '2026-11-03'].map((d) => StoreChecker.probeStoresFor(d, config));
+  const plans = ['2026-11-01', '2026-11-02', '2026-11-03'].map((d) => StoreChecker.fullCheckStoresFor(d, config));
   for (const plan of plans) {
     assert.deepEqual(plan.slice(0, 3), ['573', '4590', '1599']);
     assert.equal(plan.length, 5);
@@ -507,25 +507,33 @@ test('a lookup Walmart refuses for one excluded or unknown id still answers for 
   assert.equal(requests.length, before + 1, 'the refused id is skipped from then on');
 });
 
-test('refused ids are saved, so a restarted source skips them without asking Walmart', async () => {
+test('refused ids are saved per scope, so a restarted source skips them without asking Walmart', async () => {
   const saved = [];
-  const refusedStore = { load: () => [...saved], add: (id) => saved.push(id) };
+  const refusedStore = { load: (scope) => saved.filter((x) => x.scope === scope).map((x) => x.id), add: (id, scope) => saved.push({ id, scope }) };
   const requests = [];
   const make = () => new WalmartLiveSource({
     consumerId: 'x', privateKey: pem(), minIntervalMs: 0, maxRetries: 0, refusedStore,
     fetchImpl: async (url) => {
-      const ids = new URL(String(url)).searchParams.get('ids').split(',');
+      const params = new URL(String(url)).searchParams;
+      const ids = params.get('ids').split(',');
       requests.push(ids);
-      if (ids.includes('13')) return { ok: false, status: 400, json: async () => ({}), text: async () => '{"errors":[{"code":4035,"message":"excluded from our API"}]}' };
+      const refuse = (code, message) => ({ ok: false, status: 400, json: async () => ({}), text: async () => `{"errors":[{"code":${code},"message":"${message}"}]}` });
+      if (ids.includes('13')) return refuse(4035, 'The items are excluded from our API.');
+      // 14: gone from Walmart.com, still answered at a store.
+      if (ids.includes('14') && !params.get('storeId')) return refuse(6001, 'Results not found');
       return { ok: true, status: 200, json: async () => ({ items: ids.map((id) => ({ itemId: Number(id), name: `Item ${id}`, salePrice: 5, sellerInfo: 'Walmart.com', stock: 'Available' })) }), text: async () => '' };
     },
   });
-  await make().storeLookup(['12', '13'], '573');
-  assert.deepEqual(saved, ['13']);
+  const first = make();
+  assert.equal((await first.onlinePrices(['12', '13', '14'])).size, 1);
+  assert.deepEqual(saved, [{ id: '13', scope: 'online' }, { id: '13', scope: 'store' }, { id: '14', scope: 'online' }]);
   const restarted = make();
   assert.equal(restarted.isRefused(13), true);
+  assert.equal(restarted.isRefused(14), false, 'not found online only: still looked up at stores');
+  assert.equal(restarted.isRefused(14, 'online'), true);
   requests.length = 0;
-  const res = await restarted.storeLookup(['12', '13'], '573');
-  assert.deepEqual(requests, [['12']]);
+  const res = await restarted.storeLookup(['12', '13', '14'], '573');
+  assert.deepEqual(requests, [['12', '14']]);
+  assert.deepEqual(res.found.map((f) => f.itemId), ['12', '14']);
   assert.deepEqual(res.missing, ['13']);
 });
