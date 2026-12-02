@@ -47,7 +47,7 @@ night (Chicago time), paced at about 28 calls a minute:
 3. **Tier 3:** the list of everything Walmart sells in stores in those
    departments is rebuilt on Mondays from department and subcategory searches;
    each night Walmart's newest listings in those departments are added.
-4. **Until 20:00:** Tier 3 items are checked at the daily stores, a slice a
+4. **Until 23:55:** Tier 3 items are checked at the daily stores, a slice a
    day, to find store-level Markdowns Walmart doesn't tag.
 
 Pages read only saved data, so visitors never wait on Walmart (except

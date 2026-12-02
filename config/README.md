@@ -39,7 +39,7 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    were tried and removed: mostly old listings Walmart no longer knows.) Items from last week's list that a store check has
    seen on a shelf in the last 14 days are kept. If it isn't done by `endAt`
    it continues the next day.
-5. Until `schedule.endAt` (20:00): the next tier 3 items at the `dailyStores`,
+5. Until `schedule.endAt` (23:55): the next tier 3 items at the `dailyStores`,
    continuing where the previous day stopped, so the whole list keeps cycling.
 
 Steps 1-2 always finish, even past `endAt`. Walmart's search returns at most

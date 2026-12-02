@@ -5,7 +5,8 @@
 Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 (schedule, settings, deal-label rules) and the code. State on Dec 1:
 
-- **Daily cycle:** on time (Nov 23: checks done 7:20am, day done 8pm), no
+- **Daily cycle:** on time (Nov 23: checks done 7:20am, day done 8pm; from
+  Dec 2 the day runs until 11:55pm, `schedule.endAt`), no
   errors, nothing rate-limited. Tier 3 rebuilds finish in one morning:
   Nov 23 50,237 items (6,614 carried over), Nov 30 46,247 (6,984); 44,778
   listed on Dec 1 (refused ids had dropped some, see below).

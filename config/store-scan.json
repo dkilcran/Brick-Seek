@@ -6,7 +6,7 @@
   "schedule": {
     "productListAt": "04:00",
     "storeChecksAt": "05:00",
-    "endAt": "20:00",
+    "endAt": "23:55",
     "tier3RebuildDay": "Monday"
   },
   "stores": [

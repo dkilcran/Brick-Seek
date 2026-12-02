@@ -19,7 +19,7 @@
 //              list (everything sold in stores) from department and
 //              subcategory searches, keeping items already seen on a shelf;
 //              continues the next day if needed
-//   tier3      until schedule.endAt (20:00): the next tier 3 items at the
+//   tier3      until schedule.endAt (23:55): the next tier 3 items at the
 //              daily stores, continuing from where the previous day stopped
 //
 // "lists" and "checks" always finish, even past endAt.
