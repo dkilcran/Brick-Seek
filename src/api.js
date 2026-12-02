@@ -6,6 +6,15 @@ import { filterCards, sortCards } from './lib/allDeals.js';
 import { isShelfListing } from './retailers/walmart/tierLists.js';
 import { nextPageQuery } from './retailers/walmart/liveSource.js';
 import { DEFAULT_SCAN_CONFIG_PATH, describeScanConfig, loadScanConfig } from './lib/scanConfig.js';
+import { localTime } from './lib/scanSchedule.js';
+
+/** A copy of a status object with its UTC timestamps ("…Z") as Chicago times. */
+function withLocalTimes(value) {
+  if (typeof value === 'string') return /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) ? localTime(value) : value;
+  if (Array.isArray(value)) return value.map(withLocalTimes);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withLocalTimes(v)]));
+  return value;
+}
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -164,8 +173,8 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
       const adapter = requireRetailer(registry, params.retailer);
       if (!adapter.storeChecker) return { enabled: false, reason: 'Live mode only' };
       const data = adapter.storeData;
-      return { enabled: true, ...adapter.storeChecker.status(), pickupChecks: adapter.pickupBudget?.() ?? null,
-        walmartLastHour: adapter.source?.apiStats?.() ?? null, refusedIds: data.refusedSummary?.(adapter.id) ?? null, prices: data.priceCount(adapter.id), databaseMb: data.sizeMb(), databaseFreeMb: data.freeMb() };
+      return withLocalTimes({ enabled: true, ...adapter.storeChecker.status(), pickupChecks: adapter.pickupBudget?.() ?? null,
+        walmartLastHour: adapter.source?.apiStats?.() ?? null, refusedIds: data.refusedSummary?.(adapter.id) ?? null, prices: data.priceCount(adapter.id), databaseMb: data.sizeMb(), databaseFreeMb: data.freeMb() });
     }],
 
     // The store-check settings as loaded, checked against the retailer's departments.

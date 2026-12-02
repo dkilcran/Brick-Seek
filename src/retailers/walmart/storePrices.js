@@ -3,7 +3,7 @@
 // each store; pages read the small precomputed tables. Synchronous SQLite
 // blocks the server, so everything a page calls here is an indexed lookup.
 import { transaction } from '../../lib/priceTracker.js';
-import { isoDay } from '../../lib/scanSchedule.js';
+import { localDay, nextDay } from '../../lib/scanSchedule.js';
 
 const PRICE_DAYS = 14; // store prices older than this aren't shown, and history is pruned
 /** A store price at least this far below the item's highest valid store price is a Markdown. */
@@ -17,8 +17,7 @@ export const SOLD_BY_WALMART = "IN ('walmart', 'walmart.com')";
 /** store_items column holding the day Walmart's /items refused an id, per lookup scope (see liveSource lookupItems). */
 const REFUSED_COLUMN = { online: 'refused_date', store: 'store_refused_date' };
 
-const dayBefore = (now, days) => isoDay(now - days * 86400000);
-const dayAfter = (day) => isoDay(Date.parse(`${day}T00:00:00Z`) + 86400000);
+const dayBefore = (now, days) => localDay(now - days * 86400000);
 const flag = (v) => (v == null ? null : v ? 1 : 0);
 
 export class StorePrices {
@@ -148,7 +147,7 @@ export class StorePrices {
    * current-price table always; the change log only when something changed).
    * @param {{ itemId, title?, imageUrl?, category?, listPrice?, price, wasPrice?, clearance?, rollback?, confirmed?, inStock?, seller }[]} rows
    */
-  recordStorePrices(retailer, storeId, rows, date = isoDay()) {
+  recordStorePrices(retailer, storeId, rows, date = localDay()) {
     transaction(this.db, () => {
       for (const r of rows) {
         const id = String(r.itemId);
@@ -173,10 +172,13 @@ export class StorePrices {
    */
   recordStoreLookup(retailer, storeId, { found, onlineOnly = [] }, date) {
     // An answer identical to the same day's online lookup is Walmart's online
-    // offer, not store data: saved as not confirmed (no same-day lookup: unknown).
+    // offer, not store data: saved as not confirmed. When that day's online
+    // lookup found nothing (Walmart.com doesn't know the item), the store's
+    // answer can't be the online offer: confirmed. No same-day lookup: unknown.
     const confirmedOf = (r) => {
       const online = this.item(retailer, r.itemId);
-      if (!r.signature || online?.online_lookup_date !== date || !online.online_signature) return null;
+      if (!r.signature || online?.online_lookup_date !== date) return null;
+      if (!online.online_signature) return true;
       return r.signature !== online.online_signature;
     };
     this.recordStorePrices(retailer, storeId, found.map((r) => ({ ...r, confirmed: confirmedOf(r) })), date);
@@ -255,7 +257,7 @@ export class StorePrices {
   }
 
   /** Ids Walmart refused in a scope within the last `days` days (older ones are tried again). */
-  refusedIds(retailer, scope = 'store', { days = REFUSED_DAYS, today = isoDay() } = {}) {
+  refusedIds(retailer, scope = 'store', { days = REFUSED_DAYS, today = localDay() } = {}) {
     const column = REFUSED_COLUMN[scope];
     return this.db.prepare(`SELECT item_id FROM store_items WHERE retailer = ? AND ${column} >= date(?, '-${Number(days)} days')`)
       .all(retailer, today).map((r) => r.item_id);
@@ -486,7 +488,7 @@ export class StorePrices {
         const r = rows[i];
         const end = rows[i + 1]?.date ?? r.date;
         // Carry this price forward up to the next change (or just this day).
-        for (let d = r.date; d === r.date || d < end; d = dayAfter(d)) {
+        for (let d = r.date; d === r.date || d < end; d = nextDay(d)) {
           const point = { date: d, price: r.price, wasPrice: r.was_price > r.price ? r.was_price : null, clearance: r.clearance === 1 };
           if (points.at(-1)?.date === d) points[points.length - 1] = point; else points.push(point);
         }
@@ -607,23 +609,6 @@ export class StorePrices {
     const pages = Object.values(this.db.prepare(`PRAGMA ${pragma}`).get())[0];
     const { page_size: size } = this.db.prepare('PRAGMA page_size').get();
     return Math.round((pages * size) / 1048576);
-  }
-
-  /**
-   * Cleanup of tables and settings left by removed features (SerpApi searches,
-   * the bulk deal pool, discovery statistics, feed measurements, brand feeds);
-   * runs at every start and does nothing once they're gone.
-   */
-  dropLegacy() {
-    this.db.exec(`
-      DROP TABLE IF EXISTS store_scan_runs;
-      DROP TABLE IF EXISTS discovery_finds;
-      DROP TABLE IF EXISTS saved_pools;
-      DROP TABLE IF EXISTS item_checks;
-      DELETE FROM store_scan_meta WHERE key LIKE 'markedDown:%' OR key LIKE 'feedMeasure:%' OR key LIKE 'newItems:cursor:%' OR key LIKE 'newItems:after:%'
-        OR key LIKE 'tier3:brands:%'
-        OR key IN ('startedAt', 'testedSettings', 'lastRunSummary', 'sampleResult', 'inspectResults', 'inspectDone', 'sweepDone');
-    `);
   }
 
   /** Small saved values (JSON) by key: checker state, list builds, cursors. */

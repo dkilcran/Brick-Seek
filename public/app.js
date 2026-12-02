@@ -91,7 +91,7 @@ function productCard(product, { zip } = {}) {
       ${off ? `<span class="was">${money(was)}</span><span class="badge off">${off}% off</span>` : ''}
     </div>
     ${product.onlineOnly ? '<div class="badges"><span class="badge signal">Online only</span></div>' : ''}
-    <div class="muted" style="font-size:13px">Item #${esc(product.id)}${product.upc ? ` · UPC ${esc(product.upc)}` : ''}</div>
+    <div class="muted note">Item #${esc(product.id)}${product.upc ? ` · UPC ${esc(product.upc)}` : ''}</div>
   </a>`;
 }
 
@@ -149,7 +149,7 @@ async function searchView(query) {
     $results.innerHTML = `<div class="section-title"><h2>Results for “${esc(q)}”</h2><span class="muted" id="found"></span></div>
       <form class="toolbar" id="search-sort">${sortSelect('ssort', sort, SORTS.filter(([v]) => v !== 'drop'))}</form>
       <div class="grid" id="result-grid"></div>
-      <div style="text-align:center;margin-top:20px"><button class="btn secondary" id="more-results" type="button" hidden>Load more</button></div>`;
+      <div class="more-row"><button class="btn secondary" id="more-results" type="button" hidden>Load more</button></div>`;
     const $grid = $results.querySelector('#result-grid');
     const $more = $results.querySelector('#more-results');
     const draw = () => {
@@ -189,7 +189,7 @@ function dealLine(line, where) {
   if (!line) return '';
   const ref = where === 'Online' ? line.wasPrice : line.refPrice;
   const at = where === 'In store' && line.store
-    ? `<div class="muted" style="font-size:12px">${esc(line.store.name ?? `Walmart #${line.store.id}`)}${line.storesWithDeal > 1 ? ` (+${line.storesWithDeal - 1} more stores)` : ''}${line.seenOn ? ` · checked ${esc(line.seenOn)}` : ''}${line.unconfirmed ? '<br>Same as walmart.com: not confirmed in store' : ''}</div>`
+    ? `<div class="muted small">${esc(line.store.name ?? `Walmart #${line.store.id}`)}${line.storesWithDeal > 1 ? ` (+${line.storesWithDeal - 1} more stores)` : ''}${line.seenOn ? ` · checked ${esc(line.seenOn)}` : ''}${line.unconfirmed ? '<br>Same as walmart.com: not confirmed in store' : ''}</div>`
     : '';
   return `<div class="deal-line">
     <span class="deal-where">${where}</span>
@@ -214,7 +214,7 @@ function allDealCard(c) {
     ${dealLine(c.online, 'Online')}
     ${dealLine(c.store, 'In store')}
     ${extras.length ? `<div class="badges">${extras.join('')}</div>` : ''}
-    <div class="muted" style="font-size:13px">Item #${esc(c.product.id)}</div>
+    <div class="muted note">Item #${esc(c.product.id)}</div>
   </a>`;
 }
 
@@ -323,14 +323,14 @@ async function allDealsView(mode, query) {
   try {
     const first = await loadPage(0);
     tools.elements.category.innerHTML = `<option value="">All categories</option>${first.categories.map((c) => `<option ${c === category ? 'selected' : ''}>${esc(c)}</option>`).join('')}`;
-    const zipNote = state.zip ? '' : '<p class="muted" style="text-align:center">Store deals from every tracked store. Enter your ZIP at the top to see the stores nearest you.</p>';
-    const searchAll = q ? `<p style="text-align:center"><a href="#/search?${new URLSearchParams({ retailer: r.id, q })}">Search all ${esc(r.name)} items for “${esc(q)}” →</a></p>` : '';
+    const zipNote = state.zip ? '' : '<p class="muted center">Store deals from every tracked store. Enter your ZIP at the top to see the stores nearest you.</p>';
+    const searchAll = q ? `<p class="center"><a href="#/search?${new URLSearchParams({ retailer: r.id, q })}">Search all ${esc(r.name)} items for “${esc(q)}” →</a></p>` : '';
     if (!first.deals.length) {
       $list.innerHTML = `${zipNote}<div class="empty">No deals match those filters.</div>${searchAll}`;
       return;
     }
     $list.innerHTML = `${zipNote}<p class="muted" id="deal-count"></p><div class="grid" id="deal-grid"></div>
-      <div style="text-align:center;margin-top:20px"><button class="btn secondary" id="load-more" type="button" hidden>Load more</button></div>${searchAll}`;
+      <div class="more-row"><button class="btn secondary" id="load-more" type="button" hidden>Load more</button></div>${searchAll}`;
     const $grid = $list.querySelector('#deal-grid');
     const $more = $list.querySelector('#load-more');
     let shown = 0;
@@ -396,20 +396,20 @@ async function itemView(retailerId, id, query) {
           ${off ? `<span class="was">${money(product.msrp)}</span><span class="badge off">${off}% off${product.storeOffers?.length ? '' : ' MSRP'}</span>` : ''}
         </div>
         ${product.onlineDeal ? dealLine(product.onlineDeal, 'Online')
-          : product.storeOffers?.length ? `<div class="muted" style="font-size:14px">Online: ${product.onlinePrice != null
+          : product.storeOffers?.length ? `<div class="muted note-lg">Online: ${product.onlinePrice != null
             ? `${money(product.onlinePrice)}${product.onlineSeller ? ` from ${esc(product.onlineSeller)}` : ''}`
             : `<a href="${esc(product.url)}" target="_blank" rel="noopener sponsored">see walmart.com</a>`}</div>` : ''}
-        ${product.storeOffers?.length && !inv ? `<div class="card" style="margin:12px 0">
+        ${product.storeOffers?.length && !inv ? `<div class="card my12">
           <strong>In store, sold by ${esc(r.name)}</strong>
-          ${product.storeOffers.map((o) => `<div class="price-row" style="margin-top:6px">
+          ${product.storeOffers.map((o) => `<div class="price-row mt6">
             <span class="price">${money(o.price)}</span>
             ${o.label && o.refPrice ? `<span class="was">${money(o.refPrice)}</span>` : ''}
             <span>${esc(o.storeLabel)}</span>
             ${o.label ? `<span class="badge ${badgeClass(o.label)}">${esc(o.label)}</span>` : ''}
-            ${!o.label && o.wasPrice ? `<span class="muted" style="font-size:13px">Walmart "was" ${money(o.wasPrice)}</span>` : ''}
+            ${!o.label && o.wasPrice ? `<span class="muted note">Walmart "was" ${money(o.wasPrice)}</span>` : ''}
             ${o.inStock === false ? '<span class="badge out_of_stock">Out of stock</span>' : ''}
-            ${o.unconfirmed ? '<span class="muted" style="font-size:13px">same as walmart.com, not confirmed in store</span>' : ''}
-            <span class="muted" style="font-size:13px">scanned ${esc(o.seenOn)}</span>
+            ${o.unconfirmed ? '<span class="muted note">same as walmart.com, not confirmed in store</span>' : ''}
+            <span class="muted note">checked ${esc(o.seenOn)}</span>
           </div>`).join('')}
         </div>` : ''}
         <p><a href="${esc(product.url)}" target="_blank" rel="noopener sponsored">View on ${esc(r.name)}.com ↗</a></p>
@@ -422,7 +422,7 @@ async function itemView(retailerId, id, query) {
 
   const $inv = $app.querySelector('#inventory');
   if (!inv) {
-    $inv.innerHTML = `<form class="card toolbar" id="zip-only" style="margin-top:20px">
+    $inv.innerHTML = `<form class="card toolbar mt20" id="zip-only">
       <div class="field"><label for="z2">Enter your ZIP to check local stores</label><input id="z2" name="zip" inputmode="numeric" maxlength="5" pattern="\\d{5}" required></div>
       <button class="btn" type="submit">Check stores</button></form>`;
     $inv.querySelector('form').addEventListener('submit', (e) => {
@@ -449,7 +449,7 @@ function renderHistory($select, $el, online, stores) {
   const draw = (key) => {
     const store = stores.find((s) => s.store.id === key);
     $el.innerHTML = store
-      ? `${priceChart(store.points)}<p class="muted" style="font-size:13px;margin:8px 0 0">Price at ${esc(store.store.name)}. A day without a check shows the last price seen; store prices are kept 14 days.</p>`
+      ? `${priceChart(store.points)}<p class="muted note after-chart">Price at ${esc(store.store.name)}. A day without a check shows the last price seen; store prices are kept 14 days.</p>`
       : priceChart(online);
   };
   if (stores.length) {
@@ -470,10 +470,10 @@ function renderInventory($el, r, product, inv, { radius, sort }) {
   const hasDistance = inv.results.some((x) => x.store.distanceMiles != null);
   $el.innerHTML = `
     <div class="stats">
-      <div class="stat"><div class="label">Store prices</div><div class="value">${s.storesPriced ?? s.storesChecked} of ${s.storesChecked}</div>${s.unconfirmed ? `<div class="muted" style="font-size:12px">${s.unconfirmed} not confirmed</div>` : ''}</div>
-      <div class="stat"><div class="label">In stock</div><div class="value" style="color:var(--ok)">${s.inStock + s.limited}</div></div>
+      <div class="stat"><div class="label">Store prices</div><div class="value">${s.storesPriced ?? s.storesChecked} of ${s.storesChecked}</div>${s.unconfirmed ? `<div class="muted small">${s.unconfirmed} not confirmed</div>` : ''}</div>
+      <div class="stat"><div class="label">In stock</div><div class="value ok-text">${s.inStock + s.limited}</div></div>
       <div class="stat"><div class="label">Lowest price</div><div class="value">${money(s.lowestPrice)}</div></div>
-      <div class="stat"><div class="label">Clearance stores</div><div class="value" style="color:var(--brand)">${s.clearanceStores}</div></div>
+      <div class="stat"><div class="label">Clearance stores</div><div class="value brand-text">${s.clearanceStores}</div></div>
     </div>
     <div class="section-title"><h2>Stores near ${esc(inv.zip)}</h2><span class="muted">Checked ${new Date(inv.checkedAt).toLocaleTimeString()}</span></div>
     <form class="toolbar" id="inv-tools">
@@ -485,7 +485,7 @@ function renderInventory($el, r, product, inv, { radius, sort }) {
         <option value="all">All stores</option><option value="available">Available only</option></select></div>
       ${r.mode === 'live' ? '<div class="field"><label>&nbsp;</label><button class="btn" type="button" id="check-all">Check all stores</button></div>' : ''}
     </form>
-    <div class="muted" id="check-progress" style="font-size:13px;min-height:18px"></div>
+    <div class="muted note progress" id="check-progress"></div>
     <div id="store-table"></div>`;
 
   const drawTable = (filter) => {
@@ -493,11 +493,11 @@ function renderInventory($el, r, product, inv, { radius, sort }) {
     $el.querySelector('#store-table').innerHTML = rows.length ? `<div class="table-scroll"><table>
       <thead><tr><th>Store</th><th class="hide-sm">Address</th>${hasDistance ? '<th>Distance</th>' : ''}<th>Price</th><th>Availability</th>${showQty ? '<th class="hide-sm">Aisle</th>' : ''}</tr></thead>
       <tbody>${rows.map((x) => `<tr>
-        <td><div class="store-name">${esc(x.store.name)}</div>${x.store.phone ? `<div class="muted" style="font-size:13px">${esc(x.store.phone)}</div>` : ''}</td>
+        <td><div class="store-name">${esc(x.store.name)}</div>${x.store.phone ? `<div class="muted note">${esc(x.store.phone)}</div>` : ''}</td>
         <td class="hide-sm">${esc([x.store.address, x.store.city, x.store.state, x.store.zip].filter(Boolean).join(', '))}</td>
         ${hasDistance ? `<td class="num">${x.store.distanceMiles != null ? `${x.store.distanceMiles} mi` : '—'}</td>` : ''}
         <td class="num">${priceCell(x, product, r)}</td>
-        <td><span class="badge ${esc(x.status)}">${STATUS_LABEL[x.status] ?? esc(x.status)}${showQty && x.quantity ? ` · ${x.quantity}` : ''}</span>${x.seenOn ? `<div class="muted" style="font-size:12px">Store price ${x.justChecked ? 'checked just now' : `scanned ${esc(x.seenOn)}`}</div>` : ''}${x.note ? `<div class="muted" style="font-size:12px">${esc(x.note)}</div>` : ''}</td>
+        <td><span class="badge ${esc(x.status)}">${STATUS_LABEL[x.status] ?? esc(x.status)}${showQty && x.quantity ? ` · ${x.quantity}` : ''}</span>${x.seenOn ? `<div class="muted small">Store price ${x.justChecked ? 'checked just now' : `checked ${esc(x.seenOn)}`}</div>` : ''}${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ''}</td>
         ${showQty ? `<td class="hide-sm">${esc(x.aisle ?? '—')}</td>` : ''}
       </tr>`).join('')}</tbody></table></div>` : '<div class="empty card">No stores match. Try a wider radius.</div>';
   };
@@ -552,7 +552,7 @@ function priceCell(x, product, r) {
   if (x.price == null) return check('Check store') || '—';
   const online = product.onlinePrice ?? (product.storeOffers?.length ? null : product.price);
   const label = x.label ?? (x.clearance ? 'Clearance' : null);
-  return `<strong>${money(x.price)}</strong>${label ? ` <span class="badge ${badgeClass(label)}${x.unconfirmed ? ' outline' : ''}">${esc(label)}${x.unconfirmed ? '?' : ''}</span>` : ''}${online != null && x.price < online - 0.01 && !label ? ' <span class="badge off">Below online</span>' : ''}${!label && x.wasPrice ? `<div class="muted" style="font-size:12px">Walmart "was" ${money(x.wasPrice)}</div>` : ''}${x.checked ? `<div style="font-size:12px">${check('Recheck')}</div>` : ''}`;
+  return `<strong>${money(x.price)}</strong>${label ? ` <span class="badge ${badgeClass(label)}${x.unconfirmed ? ' outline' : ''}">${esc(label)}${x.unconfirmed ? '?' : ''}</span>` : ''}${online != null && x.price < online - 0.01 && !label ? ' <span class="badge off">Below online</span>' : ''}${!label && x.wasPrice ? `<div class="muted small">Walmart "was" ${money(x.wasPrice)}</div>` : ''}${x.checked ? `<div class="small">${check('Recheck')}</div>` : ''}`;
 }
 
 function priceChart(history) {
@@ -576,7 +576,7 @@ function priceChart(history) {
       <path class="area" d="${area}"/><path class="line" d="${d}"/>
       ${dates.map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === history.length - 1 ? 'end' : 'middle'}">${esc(history[i].date)}</text>`).join('')}
     </svg>
-    <div class="meta" style="margin:8px 0 0">
+    <div class="meta after-chart">
       <span>Low ${money(low)}</span><span>High ${money(high)}</span><span>Current ${money(prices[prices.length - 1])}</span>
     </div>`;
 }

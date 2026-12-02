@@ -3,7 +3,7 @@
 // doesn't reshuffle results, but they change day to day like real inventory.
 import { seeded, pick, intBetween } from '../../lib/random.js';
 import { stateForZip } from '../../lib/geo.js';
-import { isoDay } from '../../lib/scanSchedule.js';
+import { localDay } from '../../lib/scanSchedule.js';
 import { STOCK_STATUS } from '../RetailerAdapter.js';
 import { CATALOG, CATEGORIES } from './catalog.js';
 import { walmartProductUrl } from './identifiers.js';
@@ -103,7 +103,7 @@ export class WalmartDemoSource {
       .slice(0, limit);
   }
 
-  storeAvailability(product, store, day = isoDay(this.now())) {
+  storeAvailability(product, store, day = localDay(this.now())) {
     const rng = seeded('inv', product.id, store.id, day);
     const clearance = rng() < 0.12;
     let price;
@@ -146,7 +146,7 @@ export class WalmartDemoSource {
     for (let i = days - 1; i >= 0; i--) {
       const date = new Date(today.getTime() - i * 86400000);
       if (i <= daysAtCurrent) {
-        points.push({ date: isoDay(date), price: product.price });
+        points.push({ date: localDay(date), price: product.price });
         continue;
       }
       if (rng() < 0.06) {
@@ -154,7 +154,7 @@ export class WalmartDemoSource {
         price = product.price + (product.msrp - product.price) * (rng() * 1.1 - 0.1);
         price = walmartPrice(Math.max(price, product.price * 0.6), rng);
       }
-      points.push({ date: isoDay(date), price });
+      points.push({ date: localDay(date), price });
     }
     return points;
   }

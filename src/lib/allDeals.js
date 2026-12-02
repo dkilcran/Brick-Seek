@@ -10,7 +10,7 @@
 //   dropPercent: number,  // online price drop since the last recorded price, in percent
 //   atLowest: boolean,    // online price is the lowest recorded
 // }
-import { isoDay } from './scanSchedule.js';
+import { localDay } from './scanSchedule.js';
 
 /**
  * Deal kinds and their labels. Clearance, Rollback and Reduced Price are the
@@ -44,7 +44,7 @@ export function discount(price, ref) {
  * @param {{ date: string, price: number }[]} history  oldest first; today's entry is ignored
  * @returns {{ dropPercent: number, atLowest: boolean }}
  */
-export function priceSignals(price, history = [], today = isoDay()) {
+export function priceSignals(price, history = [], today = localDay()) {
   const past = history.filter((p) => p.date < today);
   return signalsFrom(price, {
     days: history.length,

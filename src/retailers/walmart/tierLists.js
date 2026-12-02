@@ -34,6 +34,10 @@ export function isShelfListing(item) {
   return !episode;
 }
 
+/** Counters a feed page adds to (see TierStore.addFeedItems), and adding a page's counts to totals. */
+export const FEED_COUNTS = ['items', 'added', 'otherSeller', 'skipped'];
+export const addCounts = (totals, got, keys = FEED_COUNTS) => Object.fromEntries(keys.map((k) => [k, (totals[k] ?? 0) + (got[k] ?? 0)]));
+
 /** 'rollback' or 'reduced' from a job's special_offers filter (null for other filters). */
 function offerOf(filters) {
   const f = filters.find((x) => x.startsWith('special_offers:'));

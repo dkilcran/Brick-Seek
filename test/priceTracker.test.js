@@ -39,7 +39,7 @@ test('history summaries for many products match the per-product signals', async 
   const tracker = new PriceTracker();
   const prices = { a: [10, 9, 9, 9, 9, 9, 9, 8], b: [5, 7], c: [] };
   for (const [id, list] of Object.entries(prices)) {
-    list.forEach((price, i) => tracker.record('walmart', id, price, new Date(Date.UTC(2026, 10, 1 + i))));
+    list.forEach((price, i) => tracker.record('walmart', id, price, new Date(Date.UTC(2026, 10, 1 + i, 18)) /* noon in Chicago */));
   }
   const today = '2026-11-08';
   const summaries = tracker.summaries('walmart', ['a', 'b', 'c'], today);

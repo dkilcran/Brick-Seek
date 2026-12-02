@@ -149,3 +149,17 @@ details.multi summary::-webkit-details-marker { display: none; }
 .badge-chips { justify-content: center; margin: 16px auto 4px; max-width: 900px; }
 .multi-menu input[type=checkbox] { width: auto; height: auto; margin: 0; }
 .multi-menu label { white-space: nowrap; }
+
+/* Small text and spacing used across the pages (was inline styles). */
+.small { font-size: 12px; }
+.note { font-size: 13px; }
+.note-lg { font-size: 14px; }
+.center { text-align: center; }
+.more-row { text-align: center; margin-top: 20px; }
+.after-chart { margin: 8px 0 0; }
+.my12 { margin: 12px 0; }
+.mt6 { margin-top: 6px; }
+.mt20 { margin-top: 20px; }
+.progress { min-height: 18px; }
+.ok-text { color: var(--ok); }
+.brand-text { color: var(--brand); }

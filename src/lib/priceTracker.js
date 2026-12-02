@@ -5,7 +5,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { isoDay } from './scanSchedule.js';
+import { localDay } from './scanSchedule.js';
 
 const RETENTION_DAYS = 365;
 
@@ -52,7 +52,7 @@ export class PriceTracker {
 
   /** Record many products' prices in one transaction. */
   recordMany(retailer, products, date = new Date()) {
-    const day = isoDay(date);
+    const day = localDay(date);
     this.transaction(() => {
       for (const p of products) {
         if (typeof p.price === 'number') this.upsert.run(retailer, String(p.id), day, p.price);
@@ -69,7 +69,7 @@ export class PriceTracker {
    * and the lowest price before `today` (what lib/allDeals.js signalsFrom needs).
    * @returns {Map<string, { days: number, previous: number|null, lowest: number|null }>}
    */
-  summaries(retailer, productIds, today = isoDay()) {
+  summaries(retailer, productIds, today = localDay()) {
     this.summarize ??= this.db.prepare(`
       SELECT h.product_id AS id, COUNT(*) AS days, MIN(CASE WHEN h.date < :today THEN h.price END) AS lowest,
         (SELECT p.price FROM price_history p WHERE p.retailer = :retailer AND p.product_id = h.product_id AND p.date < :today
@@ -82,7 +82,7 @@ export class PriceTracker {
 
   /** Drop rows older than the retention window. */
   prune(now = new Date()) {
-    const cutoff = isoDay(now.getTime() - RETENTION_DAYS * 86400000);
+    const cutoff = localDay(now.getTime() - RETENTION_DAYS * 86400000);
     this.db.prepare('DELETE FROM price_history WHERE date < ?').run(cutoff);
   }
 

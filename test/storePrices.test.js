@@ -164,18 +164,6 @@ test('store lists per ZIP are saved for a week', () => {
   assert.equal(db.zipStores('walmart', '66211'), null);
 });
 
-test('leftovers of removed features are dropped once', () => {
-  const db = new StorePrices(new PriceTracker().db);
-  db.db.exec('CREATE TABLE discovery_finds (x); CREATE TABLE saved_pools (x)');
-  db.setMeta('feedMeasure:walmart', { big: true });
-  db.setMeta('check:state', { day: '2026-11-04' });
-  db.dropLegacy();
-  db.dropLegacy();
-  assert.equal(db.db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name IN ('discovery_finds', 'saved_pools')").get().n, 0);
-  assert.equal(db.getMeta('feedMeasure:walmart'), null);
-  assert.deepEqual(db.getMeta('check:state'), { day: '2026-11-04' });
-});
-
 test('store price history: one point per day per store, carried forward between checks', () => {
   const db = new StorePrices(new PriceTracker().db);
   const save = (store, date, price, extra = {}) => db.recordStorePrices('walmart', store, [{ itemId: '1', price, seller: 'Walmart.com', inStock: true, ...extra }], date);
@@ -235,13 +223,15 @@ test('a store answer identical to the same day\'s online answer is saved as not 
   const day = '2026-11-20';
   db.saveOnlineLookup('walmart', 'tree', { isWalmart: true, price: 32.25, wasPrice: 129, signature: 'S-online' }, day);
   db.saveOnlineLookup('walmart', 'soda', { isWalmart: true, price: 91.54, signature: 'S-online2' }, day);
+  db.saveOnlineLookup('walmart', 'tongs', undefined, day); // Walmart.com doesn't know it
   db.recordStoreLookup('walmart', '573', { found: [
     { itemId: 'tree', price: 32.25, wasPrice: 129, clearance: true, inStock: true, seller: 'Walmart.com', signature: 'S-online' },
     { itemId: 'soda', price: 17.56, inStock: true, seller: 'Walmart.com', signature: 'S-store' },
     { itemId: 'new', price: 5, inStock: true, seller: 'Walmart.com', signature: 'S-x' }, // no online lookup that day
+    { itemId: 'tongs', price: 4.97, inStock: true, seller: 'Walmart.com', signature: 'S-t' },
   ] }, day);
   const confirmed = Object.fromEntries(db.db.prepare('SELECT item_id, confirmed FROM store_latest').all().map((r) => [r.item_id, r.confirmed]));
-  assert.deepEqual(confirmed, { tree: 0, soda: 1, new: null });
+  assert.deepEqual(confirmed, { tree: 0, soda: 1, new: null, tongs: 1 });
   db.refreshMarkdowns('walmart', { now: Date.parse('2026-11-20T12:00:00Z') });
   const tree = db.markdownRows('walmart', ['573']).find((r) => r.item_id === 'tree');
   assert.deepEqual([tree.kind, tree.confirmed], ['clearance', 0], 'still a store deal, marked not confirmed');

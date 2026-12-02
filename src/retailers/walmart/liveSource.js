@@ -11,7 +11,7 @@ import { TtlCache } from '../../lib/cache.js';
 import { walmartProductUrl } from './identifiers.js';
 
 const BASE_URL = 'https://developer.api.walmart.com/api-proxy/service/affil/product/v2';
-const LOOKUP_BATCH = 20; // most item ids Walmart accepts per lookup
+export const LOOKUP_BATCH = 20; // most item ids Walmart accepts per lookup
 /** Lookups an id can be refused in: without a storeId (Walmart.com's offer) and with one. */
 export const REFUSAL_SCOPES = ['online', 'store'];
 // Top-level taxonomy entries that are site sections, not product departments.

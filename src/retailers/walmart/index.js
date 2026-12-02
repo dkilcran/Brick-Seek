@@ -5,7 +5,7 @@ import { RetailerAdapter, STOCK_STATUS } from '../RetailerAdapter.js';
 import { PriceTracker } from '../../lib/priceTracker.js';
 import { DEAL_LABELS, discount, signalsFrom } from '../../lib/allDeals.js';
 import { DEFAULT_SCAN_CONFIG_PATH, loadScanConfig } from '../../lib/scanConfig.js';
-import { isoDay, scheduleDayKey } from '../../lib/scanSchedule.js';
+import { localDay, scheduleDayKey } from '../../lib/scanSchedule.js';
 import { parseWalmartInput, walmartProductUrl } from './identifiers.js';
 import { WalmartDemoSource } from './demoSource.js';
 import { WalmartLiveSource } from './liveSource.js';
@@ -27,7 +27,7 @@ const ONLINE_REBUILD_MS = 5 * 60000; // while online prices are being saved, car
 const stockStatus = (inStock) => (inStock === true || inStock === 1 ? STOCK_STATUS.IN_STOCK
   : inStock === false || inStock === 0 ? STOCK_STATUS.OUT_OF_STOCK : STOCK_STATUS.UNKNOWN);
 /** Settings key of a month's SerpApi pickup checks. */
-const pickupKey = (now) => `serpapi:used:${new Date(now).toISOString().slice(0, 7)}`;
+const pickupKey = (now) => `serpapi:used:${localDay(now).slice(0, 7)}`;
 
 export class WalmartAdapter extends RetailerAdapter {
   /**
@@ -68,7 +68,6 @@ export class WalmartAdapter extends RetailerAdapter {
     }
     const storeData = new StorePrices(tracker.db);
     const tierStore = new TierStore(storeData);
-    storeData.dropLegacy();
     storeData.ensureMarkdowns('walmart');
     const source = new WalmartLiveSource({
       consumerId: env.WALMART_CONSUMER_ID,
@@ -83,7 +82,7 @@ export class WalmartAdapter extends RetailerAdapter {
       },
       refusedStore: {
         load: (scope) => storeData.refusedIds('walmart', scope),
-        add: (id, scope) => storeData.markRefused('walmart', id, isoDay(), scope),
+        add: (id, scope) => storeData.markRefused('walmart', id, localDay(), scope),
       },
     });
     const loadStoreConfig = () => loadScanConfig(env.SCAN_CONFIG_PATH || DEFAULT_SCAN_CONFIG_PATH);

@@ -2,16 +2,33 @@
 
 const TIME_ZONE = 'America/Chicago';
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const formatters = new Map(); // time zone -> Intl.DateTimeFormat (slow to create)
 
-/** A moment's UTC date as YYYY-MM-DD. */
-export const isoDay = (date = new Date()) => new Date(date).toISOString().slice(0, 10);
+/** A moment's Chicago date as YYYY-MM-DD (every saved and shown day is a Chicago day). */
+export const localDay = (date = new Date()) => scheduleDayKey(new Date(date));
 
-/** Calendar parts of a moment in the schedule's time zone; hour is fractional (5.5 = 5:30). */
+/** The day after a YYYY-MM-DD day (calendar arithmetic, no time zone). */
+export const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+
+/** A moment as Chicago time with its UTC offset, e.g. "2026-12-01T05:59:12-06:00" (for status pages). */
+export function localTime(date, timeZone = TIME_ZONE) {
+  const d = new Date(date);
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(d)
+    .find((p) => p.type === 'timeZoneName').value.replace('GMT', '') || '+00:00';
+  const t = localParts(d, timeZone);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${t.year}-${pad(t.month)}-${pad(t.day)}T${pad(Math.floor(t.hour))}:${pad(t.minute)}:${pad(d.getUTCSeconds())}${offset}`;
+}
+
+/** Calendar parts of a moment in the schedule's time zone; hour is fractional (5.5 = 5:30), minute whole. */
 export function localParts(date, timeZone = TIME_ZONE) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', {
+  if (!formatters.has(timeZone)) {
+    formatters.set(timeZone, new Intl.DateTimeFormat('en-US', {
       timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    })
+    }));
+  }
+  const parts = Object.fromEntries(
+    formatters.get(timeZone)
       .formatToParts(date)
       .map((p) => [p.type, p.value]),
   );
@@ -20,6 +37,7 @@ export function localParts(date, timeZone = TIME_ZONE) {
     month: Number(parts.month),
     day: Number(parts.day),
     hour: Number(parts.hour) + Number(parts.minute) / 60,
+    minute: Number(parts.minute),
   };
 }
 

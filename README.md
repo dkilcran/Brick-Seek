@@ -100,7 +100,8 @@ src/
     walmart/
       index.js              WalmartAdapter: pages from saved data
       liveSource.js         Walmart I/O client (RSA-signed requests)
-      storeChecker.js       the daily cycle (lists, store checks, Tier 3)
+      storeChecker.js       the daily cycle (lists, store checks)
+      tier3Steps.js         its Tier 3 steps (new listings, weekly rebuild, slices)
       tierLists.js          tier 1/2/3 lists and the search queue
       storePrices.js        store prices, online lookups, deal labels
       serpApi.js            walmart.com pickup at a store (SerpApi), for "Check store"
