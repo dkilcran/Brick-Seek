@@ -3,7 +3,7 @@
 //   tier3build the weekly rebuild of the tier 3 list from searches
 //   tier3      store lookups of the next tier 3 items at the daily stores
 // Methods of StoreChecker (mixed into its prototype), so `this` is the checker.
-import { WEEKDAYS } from '../../lib/scanSchedule.js';
+import { weekdayOf } from '../../lib/scanSchedule.js';
 import { LOOKUP_BATCH as BATCH } from './liveSource.js';
 import { addCounts, isShelfListing } from './tierLists.js';
 
@@ -182,7 +182,7 @@ export const tier3Steps = {
   tier3Phase(state, config) {
     const building = this.meta('tier3:building');
     const lastStarted = this.meta('tier3:lastStarted');
-    const due = WEEKDAYS[new Date(`${state.day}T12:00:00Z`).getUTCDay()] === config.schedule.tier3RebuildDay && lastStarted !== state.day;
+    const due = weekdayOf(state.day) === config.schedule.tier3RebuildDay && lastStarted !== state.day;
     const neverBuilt = !this.tiers.builtRun(3) && !building;
     if (!building && (due || neverBuilt)) {
       const run = `${state.day}:t3`;

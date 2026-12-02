@@ -15,6 +15,8 @@
   When startup or the schema changes, also boot the new code against a
   database made by the previous commit before pushing (a failed boot keeps
   the old version running on Render).
+- All dates and shown times are Chicago time (`localDay`, `localTime` in
+  `src/lib/scanSchedule.js`); `/store-check` shows times with their offset.
 - Give a time estimate before multi-step work and report the actual time.
   Estimates have run 3-12x too long (Nov 10: 2-3 h -> 55 min; 1.5 h -> 7 min;
   2-2.5 h -> 13 min), from pricing steps at a person's speed. Count the fixed
@@ -85,7 +87,9 @@
   field equal to the online lookup. Sample of In Store deals: 8 of 10 store
   answers equal online; SerpApi pickup at that store: 2 of 10 vs 5 of 5 for
   answers that differ. So an answer identical to the same day's online lookup
-  is saved `confirmed = 0` and shown "not confirmed in store".
+  is saved `confirmed = 0` and shown "not confirmed in store". When that
+  day's online lookup found nothing (Walmart.com doesn't know the item), the
+  store answer can't be the online offer, so it's saved `confirmed = 1`.
 - **`/items` refuses some ids with a 400 that fails the whole request**: code
   4035 "The items that you're trying to access are excluded from our API"
   (since Nov 20) or 6001 "Results not found". `lookupItems` splits such a

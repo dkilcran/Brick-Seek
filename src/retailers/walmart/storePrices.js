@@ -212,13 +212,12 @@ export class StorePrices {
   /**
    * Look up Walmart.com's answer for the ids not yet looked up on `date`, so
    * store answers that day can be compared with it (see recordStoreLookup).
+   * "Walmart.com doesn't know it" is an answer too (no signature), so it
+   * isn't asked again that day at the next store.
    * @param {{ onlinePrices: (ids: string[]) => Promise<Map<string, object>> }} source
    */
   async ensureOnlineLookups(retailer, ids, date, source) {
-    const todo = ids.map(String).filter((id) => {
-      const known = this.item(retailer, id);
-      return known?.online_lookup_date !== date || !known.online_signature;
-    });
+    const todo = ids.map(String).filter((id) => this.item(retailer, id)?.online_lookup_date !== date);
     if (!todo.length || !source.onlinePrices) return 0;
     const online = await source.onlinePrices(todo);
     for (const id of todo) this.saveOnlineLookup(retailer, id, online.get(id), date);

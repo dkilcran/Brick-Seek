@@ -536,4 +536,9 @@ test('refused ids are saved per scope, so a restarted source skips them without 
   assert.deepEqual(requests, [['12', '14']]);
   assert.deepEqual(res.found.map((f) => f.itemId), ['12', '14']);
   assert.deepEqual(res.missing, ['13']);
+  // The saved list is read again daily: an id past its 30 days (here: removed) is tried again.
+  saved.length = 0;
+  assert.equal(restarted.isRefused(13), true, 'same day: the loaded list');
+  restarted.refusedLoadedAt -= 2 * 86400000;
+  assert.equal(restarted.isRefused(13), false);
 });

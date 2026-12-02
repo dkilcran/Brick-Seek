@@ -242,8 +242,9 @@ test('online lookups before store checks: once a day per item', async () => {
   const asked = [];
   const source = { onlinePrices: async (ids) => { asked.push(...ids); return new Map(ids.filter((id) => id !== 'gone').map((id) => [id, { isWalmart: true, price: 1, signature: 's' }])); } };
   assert.equal(await db.ensureOnlineLookups('walmart', ['a', 'b', 'gone'], '2026-11-20', source), 3);
-  assert.equal(await db.ensureOnlineLookups('walmart', ['a', 'c'], '2026-11-20', source), 1);
+  assert.equal(await db.ensureOnlineLookups('walmart', ['a', 'c', 'gone'], '2026-11-20', source), 1, "'gone' (unknown online) isn't asked again");
   assert.deepEqual(asked, ['a', 'b', 'gone', 'c']);
+  assert.equal(await db.ensureOnlineLookups('walmart', ['gone'], '2026-11-21', source), 1, 'asked again the next day');
 });
 
 test('ids Walmart refused are saved per scope, and tried again after 30 days', () => {

@@ -6,8 +6,9 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 (schedule, settings, deal-label rules) and the code. State on Dec 1:
 
 - **Daily cycle:** on time (Nov 23: checks done 7:20am, day done 8pm), no
-  errors, nothing rate-limited. Tier 3 rebuild on Nov 23 finished in one
-  morning: 50,237 items (6,614 carried over); 44,778 listed on Dec 1.
+  errors, nothing rate-limited. Tier 3 rebuilds finish in one morning:
+  Nov 23 50,237 items (6,614 carried over), Nov 30 46,247 (6,984); 44,778
+  listed on Dec 1 (refused ids had dropped some, see below).
 - **Refused ids, fixed Dec 1:** until then one refused list served both
   lookups, and nearly all refusals came from the online lookup that runs
   before each store lookup ("Results not found" online). So items Walmart.com
@@ -23,12 +24,23 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
   stays above 0 most nights.
 - **Unconfirmed store answers:** store answers identical to the same day's
   online lookup are saved `confirmed = 0` ("not confirmed in store"); "Check
-  store" on one such row asks SerpApi about pickup (150 a month).
+  store" on one such row asks SerpApi about pickup (150 a month). Since Dec 1,
+  a store answer for an item the day's online lookup didn't find counts as
+  confirmed.
+- **Open question for the owner (Dec 1):** the tier 3 search cutoff. A search
+  stops at the first page that adds nothing new, and items left out by the
+  department filter or a store refusal count as "nothing new", so a page of
+  other-department items can end a search early. Alternative: stop only when
+  every item on the page was already listed (more searches per rebuild).
+  Waiting on the Dec 7 rebuild's numbers; the Dec 7 check-in (8:15pm
+  Chicago, wakes the Dec 1 session) recommends keep or change.
 - Tools: `scripts/perf.mjs` (time queries at production size) and
   `scripts/boot-test.sh [commit]` (boot on an older commit's database).
 - **Scheduled check-ins** in a fresh session can't push unless the repo is
-  attached to the scheduled task (Nov 23's report was lost that way); create
-  them from a session that has the repo, or on claude.ai with the repo as a source.
+  attached to the scheduled task (Nov 23's report was lost that way); the
+  Dec 7 one wakes the Dec 1 session instead.
+- **Not doing for now (owner, Dec 1):** a token on the `/debug/*` routes
+  (`/debug/serp/:id` spends SerpApi searches and is public).
 
 ## Waiting on the owner
 

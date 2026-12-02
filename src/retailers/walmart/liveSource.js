@@ -316,9 +316,16 @@ export class WalmartLiveSource {
     }
   }
 
-  /** The ids Walmart's /items refuses in a scope (loaded from refusedStore on first use). */
+  /**
+   * The ids Walmart's /items refuses in a scope, loaded from refusedStore on
+   * first use and again daily (so ids past their 30 days are tried again
+   * without a restart).
+   */
   refused(scope) {
-    this.refusedIds ??= {};
+    if (!this.refusedIds || Date.now() - this.refusedLoadedAt > 86400000) {
+      this.refusedIds = {};
+      this.refusedLoadedAt = Date.now();
+    }
     this.refusedIds[scope] ??= new Set(this.refusedStore?.load(scope) ?? []);
     return this.refusedIds[scope];
   }
