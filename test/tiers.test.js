@@ -445,17 +445,19 @@ test('tier 3: a search page that finds nothing new ends that search', async () =
   assert.deepEqual(deals.requests.map((r) => r.start), [1, 26, 51]);
 });
 
-test('tier 3 store lookups drop items Walmart no longer knows from the list', async () => {
+test('tier 3 store lookups drop items none of the daily stores has from the list', async () => {
   const day = makeDay({ start: '2026-11-03T10:30:00Z', catalog: CATALOG }); // Tuesday
-  for (const id of ['x1', 'gone']) day.tiers.insertItem.run('walmart', 3, 'old', id, 'Toys', null);
+  for (const id of ['x1', 'gone', 'onlyB']) day.tiers.insertItem.run('walmart', 3, 'old', id, 'Toys', null);
   day.tiers.markBuilt(3, 'old');
   const lookup = day.source.storeLookup.bind(day.source);
+  // 'gone': no daily store answers for it; 'onlyB': only store B carries it.
+  const unknown = (id, storeId) => id === 'gone' || (id === 'onlyB' && storeId !== 'B');
   day.source.storeLookup = async (ids, storeId) => {
-    const res = await lookup(ids.filter((id) => id !== 'gone'), storeId);
-    return { ...res, missing: ids.filter((id) => id === 'gone') };
+    const res = await lookup(ids.filter((id) => !unknown(id, storeId)), storeId);
+    return { ...res, missing: ids.filter((id) => unknown(id, storeId)) };
   };
   await day.runUntilIdle();
   day.setClock('2026-11-03T11:00:00Z');
   await day.runUntilIdle();
-  assert.deepEqual(day.tiers.itemIds(3), ['x1']);
+  assert.deepEqual(day.tiers.itemIds(3), ['onlyB', 'x1']);
 });

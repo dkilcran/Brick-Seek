@@ -189,9 +189,8 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
     ['GET', '/api/:retailer/debug/item/:id', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
       if (!adapter.source?.rawItem) throw new HttpError(501, 'Live mode only');
-      if (query.get('batch') === '1' && /^\d{1,15}(,\d{1,15}){1,19}$/.test(params.id)) {
-        // several ids: the form the store checks use
-      } else requireItemId(params.id);
+      const several = query.get('batch') === '1' && /^\d{1,15}(,\d{1,15}){1,19}$/.test(params.id); // the store checks' form
+      if (!several) requireItemId(params.id);
       const storeId = query.get('storeId');
       const lookup = isStoreId(storeId) ? { storeId } : {};
       return { params: lookup, affiliate: await adapter.source.rawItem(params.id, { params: lookup, batch: query.get('batch') === '1' }) };

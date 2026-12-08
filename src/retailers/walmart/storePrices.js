@@ -14,8 +14,6 @@ const VERIFIED_DAYS = 7; // how long a walmart.com pickup check stands in for th
 const REFUSED_DAYS = 30; // how long an id Walmart's /items refused is skipped before it's tried again
 /** SQL test of lower(seller): Walmart itself sells it. */
 export const SOLD_BY_WALMART = "IN ('walmart', 'walmart.com')";
-/** store_items column holding the day Walmart's /items refused an id, per lookup scope (see liveSource lookupItems). */
-const REFUSED_COLUMN = { online: 'refused_date', store: 'store_refused_date' };
 
 const dayBefore = (now, days) => localDay(now - days * 86400000);
 const flag = (v) => (v == null ? null : v ? 1 : 0);
@@ -70,8 +68,6 @@ export class StorePrices {
         online_available INTEGER,   -- 1/0: available on Walmart.com (online lookup)
         online_lookup_date TEXT,    -- day of the last online lookup
         online_signature TEXT,      -- that lookup's answer (see liveSource offerSignature)
-        refused_date TEXT,          -- day Walmart's /items refused this id without a storeId (400: not found, or excluded from the API)
-        store_refused_date TEXT,    -- the same with a storeId
         PRIMARY KEY (retailer, item_id)
       ) WITHOUT ROWID;
       -- Walmart's store list per ZIP (stores rarely change), so pages don't wait on Walmart.
@@ -90,18 +86,22 @@ export class StorePrices {
         PRIMARY KEY (retailer, store_id, item_id)
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS store_markdowns_by_item ON store_markdowns (retailer, item_id);
+      -- Ids Walmart's /items refused (400), per scope (see liveSource lookupItems):
+      -- 'online' (no storeId), 'store:<id>' (not found at that store) or
+      -- 'store' (excluded from the API: every store). Retried after REFUSED_DAYS.
+      CREATE TABLE IF NOT EXISTS item_refusals (
+        retailer TEXT NOT NULL, scope TEXT NOT NULL, item_id TEXT NOT NULL, date TEXT NOT NULL,
+        PRIMARY KEY (retailer, scope, item_id)
+      ) WITHOUT ROWID;
     `);
     // Added Nov 2026 to databases made before.
     for (const [table, column, type] of [['store_prices', 'rollback', 'INTEGER'], ['store_latest', 'rollback', 'INTEGER'],
       ['store_prices', 'confirmed', 'INTEGER'], ['store_latest', 'confirmed', 'INTEGER'], ['store_markdowns', 'confirmed', 'INTEGER'],
       ['store_items', 'online_signature', 'TEXT'], ['store_latest', 'verified_on', 'TEXT'], ['store_latest', 'verified_pickup', 'INTEGER'],
-      ['store_latest', 'verified_aisle', 'TEXT'], ['store_items', 'refused_date', 'TEXT'], ['store_items', 'store_refused_date', 'TEXT']]) {
+      ['store_latest', 'verified_aisle', 'TEXT']]) {
       if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     }
-    for (const column of Object.values(REFUSED_COLUMN)) {
-      db.exec(`CREATE INDEX IF NOT EXISTS store_items_${column} ON store_items (retailer, ${column}) WHERE ${column} IS NOT NULL`);
-    }
-    db.exec('DROP INDEX IF EXISTS store_items_refused'); // Nov 21's index, now store_items_refused_date
+    this.moveRefusals();
     const priceCols = '(retailer, store_id, item_id, date, price, was_price, in_stock, seller, clearance, rollback, confirmed)';
     const priceUpdates = (table, { inStock = 'excluded.in_stock', confirmed = 'excluded.confirmed' } = {}) => `price = excluded.price,
       was_price = excluded.was_price, in_stock = ${inStock}, seller = excluded.seller,
@@ -246,36 +246,59 @@ export class StorePrices {
   }
 
   /**
-   * Remember that Walmart's /items refused an id in a scope ('online': without
-   * a storeId, 'store': with one), so later lookups (and restarts) skip it.
+   * Dec 8, 2026: refusals moved from store_items columns to item_refusals.
+   * Online ones (refused_date) carry over; store ones (store_refused_date)
+   * didn't say which store refused them, so they're dropped and relearned.
    */
-  markRefused(retailer, id, date, scope = 'store') {
-    const column = REFUSED_COLUMN[scope];
-    this.db.prepare(`INSERT INTO store_items (retailer, item_id, ${column}) VALUES (?, ?, ?)
-      ON CONFLICT (retailer, item_id) DO UPDATE SET ${column} = excluded.${column}`).run(retailer, String(id), date);
+  moveRefusals() {
+    const columns = this.db.prepare('PRAGMA table_info(store_items)').all().map((c) => c.name);
+    if (!columns.includes('refused_date')) return;
+    transaction(this.db, () => {
+      this.db.exec(`INSERT OR IGNORE INTO item_refusals (retailer, scope, item_id, date)
+        SELECT retailer, 'online', item_id, refused_date FROM store_items WHERE refused_date IS NOT NULL`);
+      for (const index of ['store_items_refused', 'store_items_refused_date', 'store_items_store_refused_date']) this.db.exec(`DROP INDEX IF EXISTS ${index}`);
+      for (const column of ['refused_date', 'store_refused_date']) if (columns.includes(column)) this.db.exec(`ALTER TABLE store_items DROP COLUMN ${column}`);
+    });
+  }
+
+  /**
+   * Remember that Walmart's /items refused an id in a scope ('online',
+   * 'store:<id>' or 'store', see item_refusals), so later lookups (and
+   * restarts) skip it.
+   */
+  markRefused(retailer, id, date, scope) {
+    this.db.prepare(`INSERT INTO item_refusals (retailer, scope, item_id, date) VALUES (?, ?, ?, ?)
+      ON CONFLICT (retailer, scope, item_id) DO UPDATE SET date = excluded.date`).run(retailer, scope, String(id), date);
   }
 
   /** Ids Walmart refused in a scope within the last `days` days (older ones are tried again). */
-  refusedIds(retailer, scope = 'store', { days = REFUSED_DAYS, today = localDay() } = {}) {
-    const column = REFUSED_COLUMN[scope];
-    return this.db.prepare(`SELECT item_id FROM store_items WHERE retailer = ? AND ${column} >= date(?, '-${Number(days)} days')`)
-      .all(retailer, today).map((r) => r.item_id);
+  refusedIds(retailer, scope, { days = REFUSED_DAYS, today = localDay() } = {}) {
+    return this.db.prepare(`SELECT item_id FROM item_refusals WHERE retailer = ? AND scope = ? AND date >= date(?, '-${Number(days)} days')`)
+      .all(retailer, scope, today).map((r) => r.item_id);
   }
 
-  /** Saved refused ids per scope: how many, by department and by day, and a few titles (to see what Walmart refuses). */
+  /**
+   * Saved refusals, online and at stores: how many, by store, day and
+   * department, and a few titles (to see what Walmart refuses).
+   */
   refusedSummary(retailer, { sample = 10 } = {}) {
-    const summary = (column) => {
-      const rows = this.db.prepare(`SELECT item_id, title, department, ${column} day FROM store_items
-        WHERE retailer = ? AND ${column} IS NOT NULL ORDER BY ${column} DESC, item_id`).all(retailer);
-      const tally = (key) => {
-        const counts = new Map();
-        for (const r of rows) counts.set(r[key] ?? '(unknown)', (counts.get(r[key] ?? '(unknown)') ?? 0) + 1);
-        return Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]));
-      };
-      return { total: rows.length, byDay: tally('day'), byDepartment: tally('department'),
-        sample: rows.slice(0, sample).map((r) => ({ id: r.item_id, title: r.title, department: r.department })) };
+    const rows = this.db.prepare(`SELECT r.scope, r.item_id, r.date, i.title, i.department FROM item_refusals r
+      LEFT JOIN store_items i ON i.retailer = r.retailer AND i.item_id = r.item_id
+      WHERE r.retailer = ? ORDER BY r.date DESC, r.item_id`).all(retailer);
+    const tally = (list, keyOf) => {
+      const counts = new Map();
+      for (const r of list) counts.set(keyOf(r) ?? '(unknown)', (counts.get(keyOf(r) ?? '(unknown)') ?? 0) + 1);
+      return Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]));
     };
-    return Object.fromEntries(Object.entries(REFUSED_COLUMN).map(([scope, column]) => [scope, summary(column)]));
+    const summary = (list, extra = {}) => ({
+      total: list.length, ...extra, byDay: tally(list, (r) => r.date), byDepartment: tally(list, (r) => r.department),
+      sample: list.slice(0, sample).map((r) => ({ id: r.item_id, title: r.title, department: r.department, ...(extra.byStore ? { scope: r.scope } : {}) })),
+    });
+    const atStores = rows.filter((r) => r.scope.startsWith('store'));
+    return {
+      online: summary(rows.filter((r) => r.scope === 'online')),
+      stores: summary(atStores, { byStore: tally(atStores, (r) => (r.scope === 'store' ? 'every store' : r.scope.slice('store:'.length))) }),
+    };
   }
 
   /** Forget items' current store prices everywhere (e.g. Walmart sells them online only). */

@@ -542,3 +542,31 @@ test('refused ids are saved per scope, so a restarted source skips them without 
   restarted.refusedLoadedAt -= 2 * 86400000;
   assert.equal(restarted.isRefused(13), false);
 });
+
+test('"not found" with a storeId is per store: the item is still asked at other stores', async () => {
+  const saved = [];
+  const requests = [];
+  const live = new WalmartLiveSource({
+    consumerId: 'x', privateKey: pem(), minIntervalMs: 0, maxRetries: 0,
+    refusedStore: { load: () => [], add: (id, scope) => saved.push({ id, scope }) },
+    fetchImpl: async (url) => {
+      const params = new URL(String(url)).searchParams;
+      const ids = params.get('ids').split(',');
+      requests.push([params.get('storeId'), ids.join(',')]);
+      // Card 7 isn't carried at store 573: alone it's "not found"; in a batch Walmart just leaves it out.
+      const known = ids.filter((id) => !(id === '7' && params.get('storeId') === '573'));
+      if (!known.length) return { ok: false, status: 400, json: async () => ({}), text: async () => '{"errors":[{"code":6001,"message":"Results not found"}]}' };
+      return { ok: true, status: 200, json: async () => ({ items: known.map((id) => ({ itemId: Number(id), name: `Item ${id}`, salePrice: 1, sellerInfo: 'Walmart.com', stock: 'Available' })) }), text: async () => '' };
+    },
+  });
+  assert.deepEqual((await live.storeLookup(['7', '8'], '573')).missing, ['7'], 'left out of a batch: missing, not refused');
+  assert.deepEqual(saved, []);
+  assert.deepEqual((await live.storeLookup(['7'], '573')).missing, ['7']);
+  assert.deepEqual(saved, [{ id: '7', scope: 'store:573' }]);
+  requests.length = 0;
+  await live.storeLookup(['7'], '573');
+  assert.deepEqual(requests, [], 'skipped at 573 from then on');
+  assert.deepEqual((await live.storeLookup(['7'], '1599')).found.map((f) => f.itemId), ['7'], 'still asked at 1599');
+  assert.equal(live.isRefused('7'), false, 'not refused at every store');
+  assert.deepEqual(live.refusedCounts(), { online: 0, everyStore: 0, atOneStore: 1 });
+});

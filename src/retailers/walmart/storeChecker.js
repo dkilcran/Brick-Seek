@@ -102,14 +102,14 @@ export class StoreChecker {
     return h >= config.schedule.endHour || h < config.schedule.productListHour;
   }
 
-  /** Whether Walmart's /items refuses this id in a store lookup (or, scope 'online', without one). */
+  /** Whether Walmart's /items refuses this id: 'store' at every store (excluded), 'online' without a storeId. */
   isRefused(id, scope = 'store') {
     return this.source.isRefused?.(id, scope) ?? false;
   }
 
   /**
    * Search results to keep: items in the settings' departments (or with no
-   * department), leaving out ids Walmart's store lookup refuses.
+   * department), leaving out ids excluded from Walmart's API.
    */
   keepProduct(config) {
     const allowed = new Set(config.departments ?? []);
@@ -271,7 +271,8 @@ export class StoreChecker {
     if (state.segmentTotal === null) {
       // Fresh deal labels first: the later segments' lists come from them.
       this.refreshDeals();
-      // Ids Walmart's lookup refuses (online, or with a storeId) are left out, so batches stay full.
+      // Ids Walmart's lookup refuses (online, or at every store) are left out, so
+      // batches stay full; ones refused at single stores are skipped there.
       const scope = seg.online ? 'online' : 'store';
       const ids = this.db.inDepartments(this.retailer, seg.ids(), config.departments).filter((id) => !this.isRefused(id, scope));
       this.saveList('segment', ids);

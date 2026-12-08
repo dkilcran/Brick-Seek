@@ -1,6 +1,6 @@
 # To do
 
-## Handoff (Dec 1, 2026): read this first in a new session
+## Handoff (Dec 1, 2026, updated Dec 7): read this first in a new session
 
 Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 (schedule, settings, deal-label rules) and the code. State on Dec 1:
@@ -20,9 +20,16 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
   store refusals being learned). Next Monday's rebuild restores dropped
   tier 3 items Walmart's search still lists. Watch `/store-check`:
   `refusedIds.store` and `walmartLastHour.refusedIdsSkipped`.
-- **Nightly new listings:** Nov 23 added only 1 of 1,256 (they ran before the
-  rebuild finished, so most were listed already). Confirm `newItems.added`
-  stays above 0 most nights.
+- **Store "not found" is per store, fixed Dec 7:** Walmart leaves items a
+  store doesn't carry out of that store's answer, and a single one is "not
+  found" there only. Until Dec 7 an item one daily store lacked was dropped
+  from tier 3 (~5,400 on Dec 7 alone: 52,518 built, 47,117 listed by 8pm),
+  and a store refusal was skipped at every store. Now refusals are kept per
+  store (`item_refusals`), and tier 3 drops an item only when none of the
+  daily stores answers for it. The Dec 14 rebuild restores the dropped items.
+- **Nightly new listings may be finding nothing:** added 47 (Nov 17), 1
+  (Nov 23), 0 (Dec 7: 1,169 items seen, one page per department). Look at
+  what each department's feed returns after its `newItems:from:*` cursor.
 - **Unconfirmed store answers:** store answers identical to the same day's
   online lookup are saved `confirmed = 0` ("not confirmed in store"); "Check
   store" on one such row asks SerpApi about pickup (150 a month). Since Dec 1,

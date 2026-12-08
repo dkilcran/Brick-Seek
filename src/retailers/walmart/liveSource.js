@@ -12,8 +12,6 @@ import { walmartProductUrl } from './identifiers.js';
 
 const BASE_URL = 'https://developer.api.walmart.com/api-proxy/service/affil/product/v2';
 export const LOOKUP_BATCH = 20; // most item ids Walmart accepts per lookup
-/** Lookups an id can be refused in: without a storeId (Walmart.com's offer) and with one. */
-export const REFUSAL_SCOPES = ['online', 'store'];
 // Top-level taxonomy entries that are site sections, not product departments.
 const NON_PRODUCT_SECTIONS = /^(help|ideas|feature|gift registry|gifts & registry|services|photo center|shop by brand|new arrivals|savings|character shop|personalized gifts)$/i;
 
@@ -85,7 +83,7 @@ export class WalmartLiveSource {
    * @param {object} opts
    * @param {{ get(zip): object[]|null, set(zip, stores): void }} [opts.zipStoreCache]  saved store lists per ZIP
    * @param {number} [opts.minIntervalMs]  spacing between calls; Walmart rate-limits the API
-   * @param {{ load(scope): string[], add(id, scope): void }} [opts.refusedStore]  saved ids Walmart's /items refuses, per REFUSAL_SCOPES
+   * @param {{ load(scope): string[], add(id, scope): void }} [opts.refusedStore]  saved ids Walmart's /items refuses, per scope (see lookupItems)
    */
   constructor({
     consumerId, keyVersion = '1', privateKey, privateKeyPath, publisherId, fetchImpl = fetch,
@@ -119,7 +117,7 @@ export class WalmartLiveSource {
 
   /** Walmart requests in the last hour: total, answered 429 (rate limited), and 400 (refused). */
   apiStats() {
-    const out = { calls: 0, rateLimited: 0, refused: 0, refusedIdsSkipped: Object.fromEntries(REFUSAL_SCOPES.map((s) => [s, this.refused(s).size])) };
+    const out = { calls: 0, rateLimited: 0, refused: 0, refusedIdsSkipped: this.refusedCounts() };
     for (const c of this.calls?.values() ?? []) for (const k of ['calls', 'rateLimited', 'refused']) out[k] += c[k];
     return out;
   }
@@ -286,18 +284,22 @@ export class WalmartLiveSource {
   }
 
   /**
-   * Walmart's /items answers for ids (up to 20). Walmart refuses a whole request
-   * (400) when it has an id it doesn't know ("Results not found") or has
-   * "excluded from our API", so a refused request is split in halves until the
-   * refused ids are alone; those are left out and skipped from then on (saved
-   * through refusedStore, so restarts don't relearn them). "Not found" is kept
-   * per scope: an item Walmart.com no longer knows can still answer with a
-   * storeId (Dec 1: a Halloween tong set, $4.97 at store 573); "excluded"
-   * counts for both.
+   * Walmart's /items answers for ids (up to 20). Ids Walmart doesn't know are
+   * left out of the answer, except that a request where it knows none fails
+   * (400 code 6001 "Results not found"), and so does one with an id
+   * "excluded from our API" (code 4035). A failed request is split in halves
+   * until the refused ids are alone; those are skipped from then on (saved
+   * through refusedStore, so restarts don't relearn them), in a scope:
+   *   'online'      not found without a storeId (Walmart.com's offer)
+   *   'store:<id>'  not found at that store; with a storeId "not found" is per
+   *                 store (Dec 7: a Hallmark card unknown at 573 and 4590,
+   *                 $0.98 at 1599), and an item unknown online can still
+   *                 answer at a store (Dec 1: a tong set, $4.97 at 573)
+   *   'store'       excluded: skipped at every store (and online)
    */
   async lookupItems(ids, params = {}) {
-    const scope = params.storeId ? 'store' : 'online';
-    ids = ids.filter((id) => !this.isRefused(id, scope));
+    const scopes = params.storeId ? ['store', `store:${params.storeId}`] : ['online'];
+    ids = ids.filter((id) => !scopes.some((scope) => this.isRefused(id, scope)));
     if (!ids.length) return [];
     try {
       const data = await this.request('/items', { ids: ids.join(','), ...params }, { cache: false });
@@ -305,9 +307,9 @@ export class WalmartLiveSource {
     } catch (err) {
       if (!/\b400\b/.test(err.message) || !/not found|excluded/i.test(err.message)) throw err;
       if (ids.length === 1) {
-        for (const s of /excluded/i.test(err.message) ? REFUSAL_SCOPES : [scope]) {
-          this.refused(s).add(ids[0]);
-          this.refusedStore?.add(ids[0], s);
+        for (const scope of /excluded/i.test(err.message) ? ['online', 'store'] : [scopes.at(-1)]) {
+          this.refused(scope).add(ids[0]);
+          this.refusedStore?.add(ids[0], scope);
         }
         return [];
       }
@@ -330,9 +332,19 @@ export class WalmartLiveSource {
     return this.refusedIds[scope];
   }
 
-  /** Whether Walmart's /items refuses this id in a store lookup ('store') or an online one ('online'). */
+  /**
+   * Whether Walmart's /items refuses this id in a scope (see lookupItems).
+   * The default, 'store', is the ids excluded at every store.
+   */
   isRefused(id, scope = 'store') {
     return this.refused(scope).has(String(id));
+  }
+
+  /** Refused ids skipped right now: online, at every store, and at single stores (all of them together). */
+  refusedCounts() {
+    const out = { online: this.refused('online').size, everyStore: this.refused('store').size, atOneStore: 0 };
+    for (const [scope, ids] of Object.entries(this.refusedIds)) if (scope.startsWith('store:')) out.atOneStore += ids.size;
+    return out;
   }
 
   /**
@@ -340,7 +352,7 @@ export class WalmartLiveSource {
    * lookup returns that store's price, stock, Clearance flag and was-price
    * instead of the default online offer. Items Walmart sells online only
    * come back with the online price, so they're returned apart. `missing`:
-   * ids Walmart doesn't know with a storeId (at any store, as far as seen).
+   * ids Walmart has no answer for at this store (not carried there, or gone).
    * @returns {Promise<{ found: object[], missing: string[], onlineOnly: string[] }>}
    */
   async storeLookup(ids, storeId) {

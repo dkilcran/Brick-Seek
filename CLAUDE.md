@@ -90,20 +90,21 @@
   is saved `confirmed = 0` and shown "not confirmed in store". When that
   day's online lookup found nothing (Walmart.com doesn't know the item), the
   store answer can't be the online offer, so it's saved `confirmed = 1`.
-- **`/items` refuses some ids with a 400 that fails the whole request**: code
-  4035 "The items that you're trying to access are excluded from our API"
-  (since Nov 20) or 6001 "Results not found". `lookupItems` splits such a
-  request and saves the refused ids (`store_items.refused_date` without a
-  storeId, `store_refused_date` with one; retried after 30 days). Nearly all
-  are 6001, and "not found" online doesn't mean not found in stores (Dec 1:
-  a Halloween tong set unknown online, $4.97 with `storeId=573`); a 6001
-  with a storeId held at every store tried (5 ids x 4 stores). So 6001 is
-  kept per scope; 4035 counts for both. On Nov 24, 8,084 were refused online
-  (Food 3,015, then Party & Occasions, Arts & Crafts, Home; Hallmark cards and
-  seasonal items stand out): no single department or brand.
-- **`/items` with `storeId` leaves out ids Walmart doesn't know** (old,
-  removed listings); an item not carried at that store still answers
-  (e.g. "Not available").
+- **`/items` leaves out ids it has no answer for**, online or at a store
+  (Dec 7, live: a batch of a card not carried at 573 plus a known item
+  answers with the known item only). A request where it knows none fails:
+  400 code 6001 "Results not found" (so a single unknown id fails); one
+  with an id "excluded from our API" fails too (4035, since Nov 20).
+  `lookupItems` splits a failed request and saves refused ids in
+  `item_refusals` per scope: `online`, `store:<id>`, or `store` (excluded:
+  every store); retried after 30 days. **"Not found" is per store**: a
+  Hallmark card was 6001 at 573 and 4590 but $0.98 at 1599 (Dec 7; 6 of 30
+  in-store search items were unknown at one or two of the 3 daily stores
+  only), and an item unknown online can answer at a store (Dec 1: a tong set,
+  $4.97 at 573). An item not carried at a store can also still answer there
+  ("Not available"). On Nov 24, 8,084 were refused online (Food 3,015, then
+  Party & Occasions, Arts & Crafts, Home; Hallmark cards and seasonal items
+  stand out): no single department or brand.
 - **Top of a department feed** (Home, Nov 11): real listings end around id
   21.4B; above them come unpriced items, priced digital video episodes filed
   as Home decor (ids ending 001-003, "Not available", unknown to `/items`)

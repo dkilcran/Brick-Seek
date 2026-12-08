@@ -257,16 +257,35 @@ test('ids Walmart refused are saved per scope, and tried again after 30 days', (
   assert.deepEqual(db.refusedIds('target', 'store', { today: '2026-11-21' }), []);
 });
 
-test('a summary of refused ids, by department', () => {
+test('a summary of refused ids: online, and at stores by store', () => {
   const db = new StorePrices(new PriceTracker().db);
   db.recordStoreLookup('walmart', '573', { found: [{ itemId: '13', title: 'Gift card', category: 'Gift Cards', price: 25 }] }, '2026-11-20');
-  db.markRefused('walmart', '13', '2026-11-20', 'store');
+  db.markRefused('walmart', '13', '2026-11-20', 'store:573');
   db.markRefused('walmart', '99', '2026-11-21', 'store');
   db.markRefused('walmart', '98', '2026-11-21', 'online');
   assert.equal(db.refusedSummary('walmart').online.total, 1);
-  const s = db.refusedSummary('walmart').store;
+  const s = db.refusedSummary('walmart').stores;
   assert.equal(s.total, 2);
+  assert.deepEqual(s.byStore, { 573: 1, 'every store': 1 });
   assert.deepEqual(s.byDepartment, { 'Gift Cards': 1, '(unknown)': 1 });
   assert.deepEqual(s.byDay, { '2026-11-21': 1, '2026-11-20': 1 });
   assert.equal(s.sample.find((r) => r.id === '13').title, 'Gift card');
+});
+
+test('refusals saved in store_items columns (Dec 1-7) move to item_refusals; store ones are dropped', () => {
+  const tracker = new PriceTracker();
+  tracker.db.exec(`CREATE TABLE store_items (retailer TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT, image_url TEXT, department TEXT,
+    msrp REAL, online_price REAL, online_date TEXT, online_was REAL, online_only INTEGER, online_available INTEGER, online_lookup_date TEXT,
+    online_signature TEXT, refused_date TEXT, store_refused_date TEXT, PRIMARY KEY (retailer, item_id)) WITHOUT ROWID;
+    CREATE INDEX store_items_refused_date ON store_items (retailer, refused_date) WHERE refused_date IS NOT NULL;
+    CREATE INDEX store_items_store_refused_date ON store_items (retailer, store_refused_date) WHERE store_refused_date IS NOT NULL;
+    INSERT INTO store_items (retailer, item_id, title, refused_date) VALUES ('walmart', '1', 'Card', '2026-12-01');
+    INSERT INTO store_items (retailer, item_id, title, store_refused_date) VALUES ('walmart', '2', 'Bag', '2026-12-02');`);
+  const db = new StorePrices(tracker.db);
+  assert.deepEqual(db.refusedIds('walmart', 'online', { today: '2026-12-08' }), ['1']);
+  assert.deepEqual(db.refusedIds('walmart', 'store', { today: '2026-12-08' }), []);
+  const columns = tracker.db.prepare('PRAGMA table_info(store_items)').all().map((c) => c.name);
+  assert.ok(!columns.includes('refused_date') && !columns.includes('store_refused_date'));
+  assert.equal(db.item('walmart', '2').title, 'Bag', 'the items themselves are kept');
+  new StorePrices(tracker.db); // a second start: nothing left to move
 });

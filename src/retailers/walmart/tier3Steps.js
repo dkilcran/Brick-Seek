@@ -136,10 +136,15 @@ export const tier3Steps = {
     await this.db.ensureOnlineLookups(this.retailer, slice.ids, state.day, this.source);
     const lookup = await this.source.storeLookup(slice.ids, storeId);
     const saved = this.db.recordStoreLookup(this.retailer, storeId, lookup, state.day);
-    // Items Walmart's store lookup doesn't know (old, removed listings) leave the tier 3 list.
-    if (lookup.missing?.length) this.tiers.dropFromTier3(lookup.missing);
+    // Items none of the daily stores has an answer for (old listings, or not
+    // carried at them) leave the tier 3 list; one store's gap isn't enough
+    // (Walmart leaves out items a store doesn't carry).
+    const missing = new Set(lookup.missing ?? []);
+    const missingEverywhere = (slice.storeIndex === 0 ? slice.ids : slice.missingEverywhere ?? []).filter((id) => missing.has(String(id)));
+    const lastStore = slice.storeIndex + 1 >= daily.length;
+    if (lastStore && missingEverywhere.length) this.tiers.dropFromTier3(missingEverywhere);
     this.state = {
-      ...state, tier3Slice: { ...slice, storeIndex: slice.storeIndex + 1 },
+      ...state, tier3Slice: { ...slice, storeIndex: slice.storeIndex + 1, missingEverywhere: lastStore ? [] : missingEverywhere },
       tier3Lookups: state.tier3Lookups + 1, rows: state.rows + saved,
     };
     // Add tier 3 finds to the deal lists as it runs (about every 35 minutes).
@@ -149,8 +154,8 @@ export const tier3Steps = {
 
   /**
    * The next BATCH tier 3 items after the cursor that are worth a store
-   * lookup (in the settings' departments, not online only, not refused by
-   * Walmart's store lookup), wrapping around at the end of the list. Moves the cursor.
+   * lookup (in the settings' departments, not online only, not excluded from
+   * Walmart's API), wrapping around at the end of the list. Moves the cursor.
    */
   tier3Ids(cursor, config) {
     const ids = [];
