@@ -38,11 +38,15 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    that finds nothing new ends that search: every item on it is already
    listed, or was set aside earlier in the build (another department,
    excluded from Walmart's API). (Walmart's store-brand feeds were tried and
-   removed: mostly old listings Walmart no longer knows.) Items from last
-   week's list that a store check has seen on a shelf in the last 14 days
-   are kept. If it isn't done by `endAt` it continues the next day.
-   `/store-check` shows each build's searches, start and finish
-   (`tier3.lastBuild`, or `tier3.rebuilding` while one runs).
+   removed: mostly old listings Walmart no longer knows.) Last week's list
+   is kept and the finds are added (search can't list everything), except
+   items sold online only or excluded from Walmart's API; items none of the
+   `dailyStores` has leave the list during the week. If it isn't done by
+   `endAt` it continues the next day. `/store-check` shows each build's
+   searches, start and finish, and how many items the searches found
+   (`foundBySearch`, incl. the nightly new listings), how many of last
+   week's they found again (`refound`) and how many were kept from last week
+   (`carriedOver`) in `tier3.lastBuild` (`tier3.rebuilding` while one runs).
 5. Until `schedule.endAt` (23:55): the next tier 3 items at the `dailyStores`,
    continuing where the previous day stopped, so the whole list keeps cycling.
 

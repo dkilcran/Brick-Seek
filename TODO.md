@@ -38,10 +38,19 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 - **Tier 3 search cutoff, changed Dec 10 (owner's go-ahead):** a page of
   items set aside for the first time (other department, excluded) no longer
   ends a search; a page of items already listed or set aside earlier in the
-  build still does. Compare the Dec 14 rebuild with Dec 7 (52,518 items,
-  started ~7:35am, finished 10:59am; search count not recorded then): items,
-  `tier3.lastBuild.searches`, `startedAt` to `finishedAt`. Revert the
-  `newlySetAside` condition in `TierStore.runJob` if it costs too much.
+  build still does. Compare the Dec 14 rebuild with Dec 7 (52,518 items:
+  ~45,858 found by search + 6,660 kept; started ~7:35am, finished 10:59am;
+  search count not recorded then): `tier3.lastBuild.searches`, `startedAt`
+  to `finishedAt`, `foundBySearch`. Revert the `newlySetAside` condition in
+  `TierStore.runJob` if it costs too much.
+- **Rebuild keeps last week's list, changed Dec 10 (owner's go-ahead):**
+  before, only last week's items seen on a shelf were kept (6,660 on Dec 7);
+  now all are, except online-only and excluded items (`TierStore.carryOver`),
+  since the daily lookups (the whole list ~3 times a day since the 11:55pm
+  end) drop items no daily store has. Expect the Dec 14 list to be larger
+  than 52,518; `refound` shows how many of last week's items search found
+  again. Watch the list size over the following week: it should settle as
+  lookups drop items the daily stores don't carry.
 - Tools: `scripts/perf.mjs` (time queries at production size) and
   `scripts/boot-test.sh [commit]` (boot on an older commit's database).
 - **Scheduled check-ins** in a fresh session can't push unless the repo is

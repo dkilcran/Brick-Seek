@@ -342,19 +342,22 @@ function withFeeds(day, pageFor) {
   return requests;
 }
 
-test('the tier 3 rebuild keeps items already seen on a shelf', async () => {
+test('the tier 3 rebuild keeps last week\'s list (but not online-only or excluded items) and adds what it finds', async () => {
   const day = makeDay({ start: '2026-11-02T11:00:00Z', catalog: CATALOG }); // Monday
-  // Last week's list: one item a store check found on a shelf, one never seen in a store.
-  day.tiers.insertItem.run('walmart', 3, 'old', 'shelf1', 'Toys', null);
-  day.tiers.insertItem.run('walmart', 3, 'old', 'gone1', 'Toys', null);
+  // Last week's list: one item seen on a shelf, one not checked yet, one Walmart sells online only,
+  // one excluded from Walmart's API, and one this week's searches find again.
+  for (const id of ['shelf1', 'unchecked1', 'online1', 'excluded1', 'x1']) day.tiers.insertItem.run('walmart', 3, 'old', id, 'Toys', null);
   day.tiers.markBuilt(3, 'old');
   day.db.recordStorePrices('walmart', 'A', [{ itemId: 'shelf1', price: 4, seller: 'Walmart.com', inStock: true }], '2026-11-01');
+  day.db.markOnlineOnly('walmart', ['online1']);
+  day.db.markRefused('walmart', 'excluded1', '2026-11-01', 'store');
   await day.runUntilIdle();
   const ids = day.tiers.itemIds(3);
-  for (const id of ['shelf1', 'x1']) assert.ok(ids.includes(id), id);
-  assert.ok(!ids.includes('gone1'), 'gone1 left out');
+  for (const id of ['shelf1', 'unchecked1', 'x1']) assert.ok(ids.includes(id), id);
+  for (const id of ['online1', 'excluded1']) assert.ok(!ids.includes(id), `${id} left out`);
   const { lastBuild } = day.checker.status().tier3;
-  assert.equal(lastBuild.carriedOver, 1);
+  assert.deepEqual([lastBuild.refound, lastBuild.carriedOver], [1, 2]);
+  assert.equal(lastBuild.items, lastBuild.foundBySearch + lastBuild.carriedOver);
 });
 
 /** A department feed in item-id order, `size` per page, starting after lastDoc. */

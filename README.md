@@ -45,10 +45,12 @@ night (Chicago time), paced at about 28 calls a minute:
    the 3 daily stores and 4 rotating ones, Clearance and store deals at the
    other tracked stores, and Walmart.com's own price for every deal item.
 3. **Tier 3:** the list of everything Walmart sells in stores in those
-   departments is rebuilt on Mondays from department and subcategory searches;
-   each night Walmart's newest listings in those departments are added.
-4. **Until 23:55:** Tier 3 items are checked at the daily stores, a slice a
-   day, to find store-level Markdowns Walmart doesn't tag.
+   departments: on Mondays department and subcategory searches add to it,
+   each night Walmart's newest listings in those departments are added, and
+   items none of the daily stores carries leave it.
+4. **Until 23:55:** Tier 3 items are checked at the daily stores, 20 at a
+   time (the whole list about three times a day), to find store-level
+   Markdowns Walmart doesn't tag.
 
 Pages read only saved data, so visitors never wait on Walmart (except
 "Check store", capped at 120 lookups an hour). Details, settings and the exact

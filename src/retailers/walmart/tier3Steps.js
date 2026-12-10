@@ -114,9 +114,10 @@ export const tier3Steps = {
       this.state = { ...state, searches: state.searches + 1 };
       return true;
     }
-    const carriedOver = this.tiers.carryOverShelfItems(this.tiers.builtRun(3), run);
+    const foundBySearch = this.tiers.count(3, run);
+    const { refound, carriedOver } = this.tiers.carryOver(this.tiers.builtRun(3), run);
     this.setMeta('tier3:lastBuild', {
-      run, items: this.tiers.count(3, run), carriedOver, searches: this.meta('tier3:searches', run),
+      run, items: this.tiers.count(3, run), foundBySearch, refound, carriedOver, searches: this.meta('tier3:searches', run),
       subcategories: this.meta('tier3:subcats', run), startedAt: this.meta('tier3:startedAt', run), finishedAt: this.now().toISOString(),
     });
     for (const name of ['tier3:searches', 'tier3:startedAt', 'tier3:subcats']) this.setMeta(name, null, run);

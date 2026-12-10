@@ -18,7 +18,6 @@
 
 import { transaction } from '../../lib/priceTracker.js';
 import { isWalmartSeller } from './liveSource.js';
-import { SOLD_BY_WALMART } from './storePrices.js';
 
 export const PAGE = 25;
 export const CAP = 1000; // Walmart: "Start should be less than 1000"
@@ -269,19 +268,28 @@ export class TierStore {
   }
 
   /**
-   * Copy into a new tier 3 build the items of the old one that the store checks
-   * have seen on a shelf (a current Walmart-sold store price), so items found
-   * outside the weekly searches (e.g. the nightly new listings) stay listed.
-   * @returns {number} items copied
+   * Copy the old tier 3 build's items into a new one: Walmart's search can't
+   * list everything (1,000 results a search, results vary with the words), so
+   * a rebuild keeps last week's list and adds what the searches find. Left
+   * out: items Walmart sells online only and ones excluded from its API (the
+   * store checks skip both). Items no daily store carries leave the list
+   * during the week (see tier3Steps tier3Step), so the list doesn't keep dead
+   * items. Since Dec 10; before, only items seen on a shelf were kept.
+   * @returns {{ refound: number, carriedOver: number }} old items the searches
+   *   found again, and old items copied
    */
-  carryOverShelfItems(fromRun, toRun) {
-    if (!fromRun || fromRun === toRun) return 0;
-    return this.db.prepare(`INSERT OR IGNORE INTO tier_items (retailer, tier, run, item_id, department, offer)
+  carryOver(fromRun, toRun) {
+    if (!fromRun || fromRun === toRun) return { refound: 0, carriedOver: 0 };
+    const params = { retailer: this.retailer, from: fromRun, to: toRun };
+    const refound = this.db.prepare(`SELECT COUNT(*) n FROM tier_items t WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from
+      AND EXISTS (SELECT 1 FROM tier_items n WHERE n.retailer = t.retailer AND n.tier = 3 AND n.run = :to AND n.item_id = t.item_id)`).get(params).n;
+    const carriedOver = this.db.prepare(`INSERT OR IGNORE INTO tier_items (retailer, tier, run, item_id, department, offer)
       SELECT t.retailer, 3, :to, t.item_id, t.department, NULL FROM tier_items t
-      WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from AND EXISTS (
-        SELECT 1 FROM store_latest l WHERE l.retailer = t.retailer AND l.item_id = t.item_id
-          AND l.price > 0 AND lower(l.seller) ${SOLD_BY_WALMART})`)
-      .run({ retailer: this.retailer, from: fromRun, to: toRun }).changes;
+      LEFT JOIN store_items i ON i.retailer = t.retailer AND i.item_id = t.item_id
+      WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from AND i.online_only IS NOT 1
+        AND NOT EXISTS (SELECT 1 FROM item_refusals r WHERE r.retailer = t.retailer AND r.scope = 'store' AND r.item_id = t.item_id)`)
+      .run(params).changes;
+    return { refound, carriedOver };
   }
 
   /** Remove items from every tier 3 list (current and any rebuild). */
