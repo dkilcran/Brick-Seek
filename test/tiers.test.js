@@ -319,7 +319,10 @@ test('the tier 3 rebuild also searches each subcategory by name within it', asyn
   await day.runUntilIdle();
   assert.deepEqual(withCategory, [['Dolls', '4171_1']], 'only product subcategories of the configured departments');
   assert.ok(day.tiers.itemIds(3).includes('d1'), 'subcategory finds join tier 3');
-  assert.equal(day.db.getMeta('tier3:subcats:walmart:2026-11-02:t3'), 1);
+  const { lastBuild } = day.checker.status().tier3;
+  assert.equal(lastBuild.subcategories, 1);
+  assert.ok(lastBuild.searches > 1, 'searches counted');
+  assert.equal(lastBuild.startedAt.slice(0, 10), '2026-11-02');
 });
 
 /** Feed answers for the tier 3 tests: request(path, query) -> page, keyed by a function of the query. */
@@ -443,6 +446,28 @@ test('tier 3: a search page that finds nothing new ends that search', async () =
   t2.startRun('r', { tiers: [{ tier: 1, filterSets: [['special_offers:Clearance']] }], departments: ['Toys'], queriesFor: () => ['toys'], baseFilters: [] });
   while ((job = t2.nextJob('r'))) await t2.runJob('r', job, deals);
   assert.deepEqual(deals.requests.map((r) => r.start), [1, 26, 51]);
+});
+
+test('tier 3: a page of items set aside for the first time doesn\'t end the search; one seen before does', async () => {
+  const { tiers } = newStores();
+  const other = Array.from({ length: 25 }, (_, i) => ({ id: `o${i}`, price: 2 })); // another department
+  const wanted = Array.from({ length: 30 }, (_, i) => ({ id: `w${i}`, price: 2 }));
+  const keep = (p) => !p.id.startsWith('o');
+  // Search "a": page 1 wanted, page 2 other-department items (new), page 3 wanted.
+  const a = fakeSearch({ all: [...wanted.slice(0, 25), ...other, ...wanted.slice(25)] });
+  tiers.startRun('r', { tiers: [{ tier: 3, filterSets: [[]] }], departments: ['Toys'], queriesFor: () => ['a'], baseFilters: [] });
+  let job;
+  while ((job = tiers.nextJob('r'))) await tiers.runJob('r', job, a, { keep });
+  assert.deepEqual(a.requests.map((r) => r.start), [1, 26, 51], 'page 3 still read');
+  assert.equal(tiers.count(3, 'r'), 30);
+  // Search "b" in the same build: page 1 new, page 2 the same other-department items (seen before): ends there.
+  const fresh = Array.from({ length: 30 }, (_, i) => ({ id: `f${i}`, price: 2 }));
+  const b = fakeSearch({ all: [...fresh.slice(0, 25), ...other, ...fresh.slice(25)] });
+  tiers.enqueue('r', { tier: 3, department: 'Toys', query: 'b', filters: [] });
+  while ((job = tiers.nextJob('r'))) await tiers.runJob('r', job, b, { keep });
+  assert.deepEqual(b.requests.map((r) => r.start), [1, 26], 'page 3 dropped');
+  tiers.markBuilt(3, 'r');
+  assert.equal(tiers.db.prepare('SELECT COUNT(*) n FROM search_set_aside').get().n, 0, 'cleared when the build completes');
 });
 
 test('tier 3 store lookups drop items none of the daily stores has from the list', async () => {

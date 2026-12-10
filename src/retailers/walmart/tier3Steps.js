@@ -110,11 +110,16 @@ export const tier3Steps = {
     const job = this.tiers.nextJob(run);
     if (job) {
       await this.tiers.runJob(run, job, this.source, { keep: this.keepProduct(config) });
+      this.setMeta('tier3:searches', (this.meta('tier3:searches', run) ?? 0) + 1, run);
       this.state = { ...state, searches: state.searches + 1 };
       return true;
     }
     const carriedOver = this.tiers.carryOverShelfItems(this.tiers.builtRun(3), run);
-    this.setMeta('tier3:lastBuild', { run, items: this.tiers.count(3, run), carriedOver, finishedAt: this.now().toISOString() });
+    this.setMeta('tier3:lastBuild', {
+      run, items: this.tiers.count(3, run), carriedOver, searches: this.meta('tier3:searches', run),
+      subcategories: this.meta('tier3:subcats', run), startedAt: this.meta('tier3:startedAt', run), finishedAt: this.now().toISOString(),
+    });
+    for (const name of ['tier3:searches', 'tier3:startedAt', 'tier3:subcats']) this.setMeta(name, null, run);
     this.tiers.markBuilt(3, run);
     this.setMeta('tier3:building', null);
     this.setMeta('tier3:cursor', '');
@@ -194,6 +199,7 @@ export const tier3Steps = {
       this.queueSearches(run, config, [{ tier: 3, filterSets: [[]] }]);
       this.setMeta('tier3:building', run);
       this.setMeta('tier3:lastStarted', state.day);
+      this.setMeta('tier3:startedAt', this.now().toISOString(), run);
     }
     return this.meta('tier3:building') ? 'tier3build' : 'tier3';
   },

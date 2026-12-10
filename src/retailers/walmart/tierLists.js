@@ -3,14 +3,18 @@
 //   tier 2: Rollback, Reduced Price (rebuilt daily)
 //   tier 3: everything in stores    (rebuilt weekly)
 // Built from Walmart's search (in stores, sold by Walmart) and Walmart's feeds
-// (sold by Walmart): the deal feeds for tiers 1-2; for tier 3 the store-brand
-// feeds weekly and each department's newest listings nightly. A search returns at most 1,000 results (25 per page),
-// so one with more is split into price bands, then $1 bands, then a $1 band
-// is read sorted low-to-high and high-to-low. The work is a queue of
-// single-page search jobs saved in SQLite, so a restart resumes where it left off.
-// Tier 3 searches overlap heavily (department, subcategory, price bands), so
-// there a page that finds nothing new ends its search: its later pages and
-// narrower searches are dropped.
+// (sold by Walmart): the deal feeds for tiers 1-2; for tier 3 each
+// department's newest listings nightly. A search returns at most 1,000
+// results (25 per page), so one with more is split into price bands, then $1
+// bands, then a $1 band is read sorted low-to-high and high-to-low. The work
+// is a queue of single-page search jobs saved in SQLite, so a restart resumes
+// where it left off. Tier 3 searches overlap heavily (department,
+// subcategory, price bands), so there a page that finds nothing new ends its
+// search: its later pages and narrower searches are dropped. "Nothing new"
+// means every item on the page is already listed or was already set aside
+// (another department, excluded) earlier in this build: a page of items set
+// aside for the first time doesn't end the search (since Dec 10; before,
+// those counted as nothing new and could end a search early).
 
 import { transaction } from '../../lib/priceTracker.js';
 import { isWalmartSeller } from './liveSource.js';
@@ -78,6 +82,15 @@ export class TierStore {
         PRIMARY KEY (retailer, tier, run, item_id)
       ) WITHOUT ROWID;
       -- Product details (JSON) of tier 1/2 items, for deal cards and product pages.
+      -- Tier 3 search results set aside (other department, excluded) during a
+      -- build, so a page of them seen before counts as nothing new; cleared
+      -- when the build completes.
+      CREATE TABLE IF NOT EXISTS search_set_aside (
+        retailer TEXT NOT NULL,
+        run      TEXT NOT NULL,
+        item_id  TEXT NOT NULL,
+        PRIMARY KEY (retailer, run, item_id)
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS tier_products (
         retailer TEXT NOT NULL,
         item_id  TEXT NOT NULL,
@@ -89,6 +102,7 @@ export class TierStore {
     this.insertJob = this.db.prepare(`INSERT INTO search_queue
       (retailer, run, tier, department, query, filters, lo, hi, sort, start, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     this.insertItem = this.db.prepare(`INSERT OR IGNORE INTO tier_items (retailer, tier, run, item_id, department, offer) VALUES (?, ?, ?, ?, ?, ?)`);
+    this.setAside = this.db.prepare('INSERT OR IGNORE INTO search_set_aside (retailer, run, item_id) VALUES (?, ?, ?)');
     this.upsertProduct = this.db.prepare(`INSERT INTO tier_products (retailer, item_id, run, data) VALUES (?, ?, ?, ?)
       ON CONFLICT (retailer, item_id) DO UPDATE SET run = excluded.run, data = excluded.data`);
     /** @type {Map<string, object>|null} tier_products in memory, loaded on first use */
@@ -155,7 +169,7 @@ export class TierStore {
    * pages, or narrower searches when there are more than 1,000 results).
    * @param {{ searchPage }} source  WalmartLiveSource
    * @param {{ keep?: (product) => boolean }} opts  e.g. only the departments in the settings
-   * @returns {Promise<{ found: number, added?: number, total: number, skipped?: string }>}
+   * @returns {Promise<{ found: number, added?: number, setAside?: number, total: number, skipped?: string }>}
    */
   async runJob(run, job, source, { keep = () => true } = {}) {
     let result;
@@ -171,19 +185,23 @@ export class TierStore {
     // Searches for one department also return items from others (e.g. clothing for "seasonal").
     const products = result.products.filter(keep);
     let added = 0;
+    let newlySetAside = 0;
     transaction(this.db, () => {
+      if (job.tier === 3) {
+        for (const p of result.products) if (!keep(p)) newlySetAside += this.setAside.run(this.retailer, run, p.id).changes;
+      }
       for (const p of products) {
         added += this.insertItem.run(this.retailer, job.tier, run, p.id, job.department, offerOf(job.filters)).changes;
         // The search only returns Walmart-sold items, so its price is Walmart's online price.
         if (p.seller?.isRetailer !== false && p.price > 0) this.store.saveOnlinePrice(this.retailer, p.id, p.price, run.slice(0, 10));
         if (job.tier <= 2) this.saveProduct(run, p);
       }
-      const exhausted = job.tier === 3 && added === 0;
+      const exhausted = job.tier === 3 && added === 0 && newlySetAside === 0;
       if (job.start === 1 && !exhausted) this.planFollowUps(run, job, total);
       if (exhausted && job.start > 1) this.dropLaterPages(run, job);
       this.db.prepare('DELETE FROM search_queue WHERE id = ?').run(job.id);
     });
-    return { found: products.length, added, total };
+    return { found: products.length, added, setAside: newlySetAside, total };
   }
 
   /** Drop the queued later pages of the search `job` belongs to. */
@@ -219,10 +237,11 @@ export class TierStore {
     return this.store.getMeta(`tierBuilt:${this.retailer}:${tier}`);
   }
 
-  /** Make `run` the current list for `tier` and drop older builds. */
+  /** Make `run` the current list for `tier` and drop older builds (and, for tier 3, what the build set aside). */
   markBuilt(tier, run) {
     this.store.setMeta(`tierBuilt:${this.retailer}:${tier}`, run);
     this.db.prepare('DELETE FROM tier_items WHERE retailer = ? AND tier = ? AND run <> ?').run(this.retailer, tier, run);
+    if (tier === 3) this.db.prepare('DELETE FROM search_set_aside WHERE retailer = ?').run(this.retailer);
   }
 
   /** Item ids on a tier's current list. */

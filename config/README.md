@@ -35,10 +35,14 @@ Every step is one free call to Walmart (a search page, a feed page, or a
 4. On `schedule.tier3RebuildDay` (Monday): rebuild the **tier 3** list
    (everything sold by Walmart in stores in your departments) from department
    searches and every subcategory (`tier3Subcategories`). A search page
-   that finds nothing new ends that search. (Walmart's store-brand feeds
-   were tried and removed: mostly old listings Walmart no longer knows.) Items from last week's list that a store check has
-   seen on a shelf in the last 14 days are kept. If it isn't done by `endAt`
-   it continues the next day.
+   that finds nothing new ends that search: every item on it is already
+   listed, or was set aside earlier in the build (another department,
+   excluded from Walmart's API). (Walmart's store-brand feeds were tried and
+   removed: mostly old listings Walmart no longer knows.) Items from last
+   week's list that a store check has seen on a shelf in the last 14 days
+   are kept. If it isn't done by `endAt` it continues the next day.
+   `/store-check` shows each build's searches, start and finish
+   (`tier3.lastBuild`, or `tier3.rebuilding` while one runs).
 5. Until `schedule.endAt` (23:55): the next tier 3 items at the `dailyStores`,
    continuing where the previous day stopped, so the whole list keeps cycling.
 

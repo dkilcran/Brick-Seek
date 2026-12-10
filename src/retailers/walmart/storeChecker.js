@@ -369,6 +369,7 @@ export class StoreChecker {
         rebuilding: building ? {
           run: building, queued: this.tiers.queueSize(building), found: this.tiers.count(3, building),
           subcategories: this.meta('tier3:subcats', building),
+          searches: this.meta('tier3:searches', building), startedAt: this.meta('tier3:startedAt', building),
         } : null,
         // Builds before Dec 2026 also saved their brand feeds' counts; brand feeds are gone.
         lastBuild: (({ brandFeeds, ...b } = {}) => (b.run ? b : null))(this.meta('tier3:lastBuild') ?? undefined),

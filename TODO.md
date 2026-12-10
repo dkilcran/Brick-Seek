@@ -35,13 +35,13 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
   store" on one such row asks SerpApi about pickup (150 a month). Since Dec 1,
   a store answer for an item the day's online lookup didn't find counts as
   confirmed.
-- **Open question for the owner (Dec 1):** the tier 3 search cutoff. A search
-  stops at the first page that adds nothing new, and items left out by the
-  department filter or a store refusal count as "nothing new", so a page of
-  other-department items can end a search early. Alternative: stop only when
-  every item on the page was already listed (more searches per rebuild).
-  Waiting on the Dec 7 rebuild's numbers; the Dec 7 check-in (8:15pm
-  Chicago, wakes the Dec 1 session) recommends keep or change.
+- **Tier 3 search cutoff, changed Dec 10 (owner's go-ahead):** a page of
+  items set aside for the first time (other department, excluded) no longer
+  ends a search; a page of items already listed or set aside earlier in the
+  build still does. Compare the Dec 14 rebuild with Dec 7 (52,518 items,
+  started ~7:35am, finished 10:59am; search count not recorded then): items,
+  `tier3.lastBuild.searches`, `startedAt` to `finishedAt`. Revert the
+  `newlySetAside` condition in `TierStore.runJob` if it costs too much.
 - Tools: `scripts/perf.mjs` (time queries at production size) and
   `scripts/boot-test.sh [commit]` (boot on an older commit's database).
 - **Scheduled check-ins** in a fresh session can't push unless the repo is
