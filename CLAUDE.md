@@ -17,6 +17,9 @@
   the old version running on Render).
 - All dates and shown times are Chicago time (`localDay`, `localTime` in
   `src/lib/scanSchedule.js`); `/store-check` shows times with their offset.
+- A deploy takes the site down for ~1-2 min (Dec 10: 502s from Render during
+  the restart; Render can't do zero-downtime deploys for a service with a
+  disk), so batch small changes and check the site after each push.
 - Give a time estimate before multi-step work and report the actual time.
   Estimates have run 3-12x too long (Nov 10: 2-3 h -> 55 min; 1.5 h -> 7 min;
   2-2.5 h -> 13 min), from pricing steps at a person's speed. Count the fixed
