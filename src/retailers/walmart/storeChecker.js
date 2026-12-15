@@ -361,8 +361,11 @@ export class StoreChecker {
       },
       newItems: s.newItems ? {
         departmentsDone: s.newItems.index, departments: s.newItems.jobs.length, pages: s.newItems.pages,
-        items: s.newItems.items, added: s.newItems.added, otherSeller: s.newItems.otherSeller, otherDepartments: s.newItems.skipped,
+        items: s.newItems.items, added: s.newItems.added, alreadyListed: s.newItems.alreadyListed ?? null,
+        notListings: s.newItems.notListings ?? null, otherSeller: s.newItems.otherSeller, otherDepartments: s.newItems.skipped,
         doneAt: s.newItemsDoneAt ?? null,
+        // Where each department's feed is read from next (the newest listing seen).
+        from: Object.fromEntries(s.newItems.jobs.map((j) => [j.department, this.meta('newItems:from', j.department)])),
       } : null,
       tier3: {
         listItems: this.tiers.count(3),

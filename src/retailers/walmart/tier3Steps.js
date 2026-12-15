@@ -5,7 +5,7 @@
 // Methods of StoreChecker (mixed into its prototype), so `this` is the checker.
 import { weekdayOf } from '../../lib/scanSchedule.js';
 import { LOOKUP_BATCH as BATCH } from './liveSource.js';
-import { addCounts, isShelfListing } from './tierLists.js';
+import { FEED_COUNTS, addCounts, isShelfListing } from './tierLists.js';
 
 const NEW_ITEM_PAGES = 25; // per department per night; a department further behind catches up over the next nights
 // Finding a department's newest listings the first time: ids step up from the
@@ -62,7 +62,7 @@ export const tier3Steps = {
       ...state,
       newItems: {
         ...f, index: done ? f.index + 1 : f.index, query: done ? null : page.next, pages: f.pages + 1, jobPages: done ? 0 : f.jobPages + 1,
-        ...addCounts(f, got),
+        ...addCounts(f, got, [...FEED_COUNTS, 'alreadyListed', 'notListings']),
       },
     };
     return true;

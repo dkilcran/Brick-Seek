@@ -292,6 +292,13 @@ export class TierStore {
     return { refound, carriedOver };
   }
 
+  /** A random sample of the current tier 3 list with what the store checks know of each item (diagnostics). */
+  sample(n) {
+    return this.db.prepare(`SELECT t.item_id id, t.department listedIn, i.title, i.department, i.online_only onlineOnly FROM tier_items t
+      LEFT JOIN store_items i ON i.retailer = t.retailer AND i.item_id = t.item_id
+      WHERE t.retailer = ? AND t.tier = 3 AND t.run = ? ORDER BY random() LIMIT ?`).all(this.retailer, this.builtRun(3), n);
+  }
+
   /** Remove items from every tier 3 list (current and any rebuild). */
   dropFromTier3(ids) {
     const drop = this.db.prepare('DELETE FROM tier_items WHERE retailer = ? AND tier = 3 AND item_id = ?');

@@ -259,6 +259,13 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
       return { status: data.search_metadata?.status, error: data.error ?? null, product: small(data.product_result) };
     }],
 
+    // A random sample of the tier 3 list (n, default 40, at most 200), to test what Walmart's search finds.
+    ['GET', '/api/:retailer/debug/tier3', async ({ params, query }) => {
+      const adapter = requireRetailer(registry, params.retailer);
+      if (!adapter.tierStore) throw new HttpError(501, 'Live mode only');
+      return { items: adapter.tierStore.sample(clampInt(query.get('n'), 40, 1, 200)) };
+    }],
+
     // Walmart's category tree below a category (or the top level): names and ids.
     ['GET', '/api/:retailer/debug/taxonomy', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
