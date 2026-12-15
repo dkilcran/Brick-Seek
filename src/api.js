@@ -220,6 +220,8 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
         sellers: count((i) => (/^walmart/i.test(i.sellerInfo ?? '') ? 'Walmart' : i.sellerInfo ? 'other' : i.marketplace ? 'marketplace' : 'unnamed')),
         stock: count((i) => i.stock ?? '?'),
         clearanceFlag: count((i) => String(i.clearance)),
+        // ids=1: every item's id, in Walmart's order.
+        ...(query.get('ids') === '1' ? { ids: items.map((i) => String(i.itemId)) } : {}),
         sample: items.slice(0, 5).map((i) => ({
           itemId: i.itemId, name: i.name?.slice(0, 50), seller: i.sellerInfo ?? null, salePrice: i.salePrice, stock: i.stock,
           clearance: i.clearance, strikeThroughPrice: i.strikeThroughPrice ?? null, categoryPath: i.categoryPath ?? null,
@@ -259,11 +261,12 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
       return { status: data.search_metadata?.status, error: data.error ?? null, product: small(data.product_result) };
     }],
 
-    // A random sample of the tier 3 list (n, default 40, at most 200), to test what Walmart's search finds.
+    // A random sample of the tier 3 list (n, default 40, at most 200), to test what Walmart's search
+    // finds; kept=1: only items the last build kept from the one before (its searches didn't find them).
     ['GET', '/api/:retailer/debug/tier3', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
       if (!adapter.tierStore) throw new HttpError(501, 'Live mode only');
-      return { items: adapter.tierStore.sample(clampInt(query.get('n'), 40, 1, 200)) };
+      return { items: adapter.tierStore.sample(clampInt(query.get('n'), 40, 1, 200), { kept: query.get('kept') === '1' }) };
     }],
 
     // Walmart's category tree below a category (or the top level): names and ids.

@@ -361,6 +361,7 @@ test('the tier 3 rebuild keeps last week\'s list (but not online-only or exclude
   const sample = day.tiers.sample(2);
   assert.equal(sample.length, 2);
   assert.ok(sample.every((r) => ids.includes(r.id) && r.listedIn === 'Toys'));
+  assert.deepEqual(day.tiers.sample(10, { kept: true }).map((r) => r.id).sort(), ['shelf1', 'unchecked1'], 'carried-over items are marked');
 });
 
 /** A department feed in item-id order, `size` per page, starting after lastDoc. */

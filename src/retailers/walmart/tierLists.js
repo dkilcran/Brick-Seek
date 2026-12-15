@@ -77,7 +77,7 @@ export class TierStore {
         run        TEXT NOT NULL,   -- the build that found it; old builds are dropped when a new one completes
         item_id    TEXT NOT NULL,
         department TEXT NOT NULL,
-        offer      TEXT,            -- tier 2: 'rollback' or 'reduced'
+        offer      TEXT,            -- tier 2: 'rollback' or 'reduced'; tier 3: 'kept' (carried over, not found by the build's searches)
         PRIMARY KEY (retailer, tier, run, item_id)
       ) WITHOUT ROWID;
       -- Product details (JSON) of tier 1/2 items, for deal cards and product pages.
@@ -284,7 +284,7 @@ export class TierStore {
     const refound = this.db.prepare(`SELECT COUNT(*) n FROM tier_items t WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from
       AND EXISTS (SELECT 1 FROM tier_items n WHERE n.retailer = t.retailer AND n.tier = 3 AND n.run = :to AND n.item_id = t.item_id)`).get(params).n;
     const carriedOver = this.db.prepare(`INSERT OR IGNORE INTO tier_items (retailer, tier, run, item_id, department, offer)
-      SELECT t.retailer, 3, :to, t.item_id, t.department, NULL FROM tier_items t
+      SELECT t.retailer, 3, :to, t.item_id, t.department, 'kept' FROM tier_items t
       LEFT JOIN store_items i ON i.retailer = t.retailer AND i.item_id = t.item_id
       WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from AND i.online_only IS NOT 1
         AND NOT EXISTS (SELECT 1 FROM item_refusals r WHERE r.retailer = t.retailer AND r.scope = 'store' AND r.item_id = t.item_id)`)
@@ -292,11 +292,16 @@ export class TierStore {
     return { refound, carriedOver };
   }
 
-  /** A random sample of the current tier 3 list with what the store checks know of each item (diagnostics). */
-  sample(n) {
-    return this.db.prepare(`SELECT t.item_id id, t.department listedIn, i.title, i.department, i.online_only onlineOnly FROM tier_items t
-      LEFT JOIN store_items i ON i.retailer = t.retailer AND i.item_id = t.item_id
-      WHERE t.retailer = ? AND t.tier = 3 AND t.run = ? ORDER BY random() LIMIT ?`).all(this.retailer, this.builtRun(3), n);
+  /**
+   * A random sample of the current tier 3 list with what the store checks know
+   * of each item (diagnostics); `kept` limits it to items carried over from
+   * last week's build that its searches didn't find (marked since Dec 15).
+   */
+  sample(n, { kept = false } = {}) {
+    return this.db.prepare(`SELECT t.item_id id, t.department listedIn, t.offer = 'kept' kept, i.title, i.department, i.online_only onlineOnly
+      FROM tier_items t LEFT JOIN store_items i ON i.retailer = t.retailer AND i.item_id = t.item_id
+      WHERE t.retailer = ? AND t.tier = 3 AND t.run = ? ${kept ? "AND t.offer = 'kept'" : ''} ORDER BY random() LIMIT ?`)
+      .all(this.retailer, this.builtRun(3), n);
   }
 
   /** Remove items from every tier 3 list (current and any rebuild). */
