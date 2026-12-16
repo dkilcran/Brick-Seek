@@ -109,24 +109,9 @@
     "1599"
   ],
   "rotatingStoresPerDay": 4,
-  "departments": [
-    "Home",
-    "Home Improvement",
-    "Patio & Garden",
-    "Toys",
-    "Electronics",
-    "Video Games",
-    "Sports & Outdoors",
-    "Household Essentials",
-    "Auto & Tires",
-    "Office Supplies",
-    "Arts Crafts & Sewing",
-    "Seasonal",
-    "Party & Occasions",
-    "Food"
-  ],
   "departmentQueries": {
     "Auto & Tires": [
+      "automotive",
       "auto",
       "car care",
       "tires",
@@ -153,6 +138,7 @@
     ]
   },
   "nightlyNewItems": true,
+  "newItemsWeeks": 8,
   "markdownPercent": 10,
   "restartChecks": "2026-10-30 20:10"
 }

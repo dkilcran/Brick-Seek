@@ -26,6 +26,7 @@
 // Progress is saved after every step, so a restart resumes where it left off.
 // The newItems, tier3build and tier3 steps are in tier3Steps.js.
 import { localParts, scheduleDayKey } from '../../lib/scanSchedule.js';
+import { SHOP_PAGES, inLeftOutCategory } from '../../lib/scanConfig.js';
 import { tier3Steps } from './tier3Steps.js';
 import { LOOKUP_BATCH as BATCH, nextPageQuery } from './liveSource.js';
 import { FEED_COUNTS, addCounts } from './tierLists.js';
@@ -109,11 +110,33 @@ export class StoreChecker {
 
   /**
    * Search results to keep: items in the settings' departments (or with no
-   * department), leaving out ids excluded from Walmart's API.
+   * department), not in a category left out in categories.txt, and not
+   * excluded from Walmart's API.
    */
   keepProduct(config) {
     const allowed = new Set(config.departments ?? []);
-    return (p) => (!allowed.size || !p.category || allowed.has(p.category)) && !this.isRefused(p.id);
+    const leftOut = new Set(config.leftOutCategories ?? []);
+    return (p) => (!allowed.size || !p.category || allowed.has(p.category)) && !inLeftOutCategory(p.categoryNode, leftOut)
+      && !this.isRefused(p.id);
+  }
+
+  /**
+   * A category's subcategories to search (from Walmart's tree): not left out
+   * in categories.txt, and, below the levels the file lists, not shop pages.
+   * @returns {(id: string) => { id: string, name: string }[]}
+   */
+  childrenOf(config, taxonomy) {
+    if (this.taxonomyIndex?.taxonomy !== taxonomy) {
+      const index = new Map();
+      const walk = (nodes) => { for (const n of nodes ?? []) { index.set(n.id, n); walk(n.children); } };
+      walk(taxonomy);
+      this.taxonomyIndex = { taxonomy, index };
+    }
+    const { index } = this.taxonomyIndex;
+    const leftOut = new Set(config.leftOutCategories ?? []);
+    const listed = new Set(config.listedCategories ?? []);
+    return (id) => (index.get(id)?.children ?? [])
+      .filter((c) => c.id && !inLeftOutCategory(c.id, leftOut) && (listed.has(c.id) || !SHOP_PAGES.test(c.name)));
   }
 
   /** The settings' departments with their Walmart category ids. */
@@ -137,14 +160,18 @@ export class StoreChecker {
     this.db.refreshMarkdowns(this.retailer, { now: this.now().getTime() });
   }
 
-  /** Queue the department searches of a list build: one per department query and filter set. */
-  queueSearches(run, config, tiers) {
+  /**
+   * Queue the department searches of a list build: one per department query
+   * and filter set (limited to the department's category where categoryOf gives one).
+   */
+  queueSearches(run, config, tiers, categoryOf) {
     this.tiers.dropQueue(run);
     this.tiers.startRun(run, {
       tiers,
       departments: config.departments,
       queriesFor: (d) => config.departmentQueries[d] ?? [d.toLowerCase()],
       baseFilters: config.baseFilters,
+      categoryOf,
     });
   }
 
@@ -364,8 +391,10 @@ export class StoreChecker {
         items: s.newItems.items, added: s.newItems.added, alreadyListed: s.newItems.alreadyListed ?? null,
         notListings: s.newItems.notListings ?? null, otherSeller: s.newItems.otherSeller, otherDepartments: s.newItems.skipped,
         doneAt: s.newItemsDoneAt ?? null,
-        // Where each department's feed is read from next (the newest listing seen).
-        from: Object.fromEntries(s.newItems.jobs.map((j) => [j.department, this.meta('newItems:from', j.department)])),
+        // The window read: from the newest listing id of `weeks` ago to past the frontier (last
+        // night's newest); newest: tonight's.
+        weeks: config?.newItemsWeeks ?? null, from: s.newItems.from ?? null, frontier: s.newItems.frontier ?? null,
+        newest: s.newItems.newest ?? null,
       } : null,
       tier3: {
         listItems: this.tiers.count(3),

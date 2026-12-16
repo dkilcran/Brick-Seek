@@ -39,7 +39,7 @@ night (Chicago time), paced at about 28 calls a minute:
 
 1. **4:00, lists:** Walmart's search (Clearance, Rollback, Reduced Price; sold
    by Walmart; carried in stores) for every department in
-   `config/store-scan.json`, then Walmart's deal feeds (sold by Walmart only).
+   `config/categories.txt`, then Walmart's deal feeds (sold by Walmart only).
 2. **5:00, store checks:** the item lookup with a store number returns that
    store's price, stock, Clearance flag and was-price. Deal items are checked at
    the 3 daily stores and 4 rotating ones, Clearance and store deals at the
@@ -93,7 +93,7 @@ src/
   lib/
     allDeals.js             deal cards: filters, sorting, score, price signals
     priceTracker.js         SQLite database + online price history
-    scanConfig.js           reads and validates config/store-scan.json
+    scanConfig.js           reads and validates config/store-scan.json and config/categories.txt
     scanSchedule.js         Chicago-time clock helpers
     cache.js, geo.js, random.js
   retailers/
@@ -109,7 +109,9 @@ src/
       serpApi.js            walmart.com pickup at a store (SerpApi), for "Check store"
       demoSource.js, catalog.js, identifiers.js
 public/                     single-page UI (vanilla JS)
-config/store-scan.json      stores, departments, schedule (see config/README.md)
+config/store-scan.json      stores, schedule, search settings (see config/README.md)
+config/categories.txt       Walmart's departments and categories; "#" leaves one out
+scripts/                    categories.mjs (refresh categories.txt), perf.mjs, boot-test.sh
 ```
 
 ### API

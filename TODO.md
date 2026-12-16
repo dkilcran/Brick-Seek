@@ -1,6 +1,6 @@
 # To do
 
-## Handoff (updated Dec 14, 2026): read this first in a new session
+## Handoff (updated Dec 16, 2026): read this first in a new session
 
 Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 (schedule, settings, deal-label rules) and the code. State on Dec 14:
@@ -30,10 +30,26 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
   online (mostly Nov 21-24); per store 275 on Dec 14, nearly all at 573
   (142) and 4590 (122), mostly Hallmark cards those stores don't carry.
   "Not found" with a storeId is per store (fixed Dec 7, see `CLAUDE.md`).
-- **Nightly new listings find nothing:** added 47 (Nov 17), 1 (Nov 23), 0
-  (Dec 7: 1,169 items seen), 0 (Dec 14: 1,447 seen), one page per
-  department each night. Look at what each department's feed returns after
-  its `newItems:from:*` cursor.
+- **Changed Dec 16 (owner's go-ahead), first effects Dec 17 / Dec 21:**
+  - Nightly new listings found nothing since Nov 23 (47, 1, 0, 0): Walmart
+    prices new listings over weeks and the old cursor skipped past unpriced
+    ones. Now each night re-reads the last `newItemsWeeks` (8) weeks of each
+    department's feed (~530 pages, 20-30 min); `/store-check` `newItems`:
+    `from`, `frontier`, `newest`, `added`, `alreadyListed`, `notListings`.
+    First run Dec 17 ~7:35am; check `added` and how long it took.
+  - The rebuild's searches: departments within their category, split into
+    subcategories past 1,000 results, then price bands, then brands; later
+    pages only end a search when they find nothing new. Expect many more
+    searches (maybe 5-9 h, continues the next day if needed) and a bigger
+    list on Dec 21; compare `tier3.lastBuild` with Dec 14 (53,741 items,
+    47,478 found by search, 6,165 searches, 3.5 h). Items the build kept
+    from last week are marked: `/api/walmart/debug/tier3?kept=1&n=40`.
+  - `config/categories.txt` replaced the `departments` list: Walmart's tree,
+    "#" leaves a category out (see config/README.md). Gift wrap & greeting
+    cards (Hallmark) are now searched by category too (an old "gift"
+    pattern skipped them).
+  - Watch the database (305 MB, 177 free on Dec 14): a bigger tier 3 list
+    means more store prices (prune keeps 14 days, 7 above 700 MB).
 - **Unconfirmed store answers:** store answers identical to the same day's
   online lookup are saved `confirmed = 0` ("not confirmed in store"); "Check
   store" on one such row asks SerpApi about pickup (150 a month). A store

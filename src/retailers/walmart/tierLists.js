@@ -4,17 +4,21 @@
 //   tier 3: everything in stores    (rebuilt weekly)
 // Built from Walmart's search (in stores, sold by Walmart) and Walmart's feeds
 // (sold by Walmart): the deal feeds for tiers 1-2; for tier 3 each
-// department's newest listings nightly. A search returns at most 1,000
-// results (25 per page), so one with more is split into price bands, then $1
-// bands, then a $1 band is read sorted low-to-high and high-to-low. The work
-// is a queue of single-page search jobs saved in SQLite, so a restart resumes
-// where it left off. Tier 3 searches overlap heavily (department,
-// subcategory, price bands), so there a page that finds nothing new ends its
-// search: its later pages and narrower searches are dropped. "Nothing new"
-// means every item on the page is already listed or was already set aside
-// (another department, excluded) earlier in this build: a page of items set
-// aside for the first time doesn't end the search (since Dec 10; before,
-// those counted as nothing new and could end a search early).
+// department's recent listings nightly. A search returns at most 1,000
+// results (25 per page), so one with more is split: a tier 3 search into the
+// category's subcategories (Walmart's tree, less the left-out ones), then
+// into price bands, then $1 bands; a $1 band with more than 1,000 into its
+// top brands (Walmart's brand facet), plus reading it sorted low-to-high and
+// high-to-low for the rest. Tier 3 searches are limited to the department's
+// category and use its broad words ("food" matches 26,500 in-store Food
+// items; a subcategory's own name far fewer). The work is a queue of
+// single-page search jobs saved in SQLite, so a restart resumes where it left
+// off. Tier 3 searches overlap (department words, subcategory names), so a
+// later page that finds nothing new ends its search (its later pages are
+// dropped); a first page still gets its pages or splits, since a split's first
+// page repeats much of its parent's. "Nothing new": every item on the page is
+// already listed or was set aside earlier in the build (another department,
+// a left-out category, excluded).
 
 import { transaction } from '../../lib/priceTracker.js';
 import { isWalmartSeller } from './liveSource.js';
@@ -22,8 +26,6 @@ import { isWalmartSeller } from './liveSource.js';
 export const PAGE = 25;
 export const CAP = 1000; // Walmart: "Start should be less than 1000"
 const FIRST_BANDS = [[0, 5], [5, 10], [10, 20], [20, 50], [50, 100], [100, 200], [200, 500], [500, 100000]];
-/** Taxonomy children that are shop pages rather than product subcategories. */
-const NOT_SUBCATEGORY = /^shop |shop by|featured|endeca|sweepstakes|ideas|lookbook|inspiration|manual|values|personalized|gift|deals|new arrivals|trending|savings|clearance|rollback/i;
 
 /**
  * A feed item that can be a shelf item. Walmart's department feeds also list
@@ -114,18 +116,18 @@ export class TierStore {
   }
 
   /**
-   * Queue one search per Walmart subcategory of the departments: its own name,
-   * limited to that subcategory (search's categoryId). Reaches far more of the
-   * shelf than the department words alone (measured: ~24,000 in-store items
-   * tier 3 lacked).
+   * Queue one search per subcategory of the departments by its own name,
+   * limited to that subcategory (search's categoryId): a second way in, for
+   * departments whose words match little (e.g. "auto": 1,065 in-store items).
    * @param {{ name: string, id: string, children?: object[] }[]} taxonomy
+   * @param {(id: string) => object[]} childrenOf  a category's subcategories to search
    * @returns {number} subcategories queued
    */
-  enqueueSubcategories(run, { tier, taxonomy, departments, baseFilters }) {
+  enqueueSubcategories(run, { tier, taxonomy, departments, baseFilters, childrenOf }) {
     let n = 0;
     transaction(this.db, () => {
       for (const dept of taxonomy.filter((c) => departments.includes(c.name))) {
-        for (const subcat of (dept.children ?? []).filter((c) => c.id && !NOT_SUBCATEGORY.test(c.name))) {
+        for (const subcat of childrenOf(dept.id)) {
           this.enqueue(run, { tier, department: dept.name, query: subcat.name, filters: [...baseFilters], category: subcat.id });
           n += 1;
         }
@@ -135,15 +137,19 @@ export class TierStore {
   }
 
   /**
-   * Queue page-1 searches for every department query and filter set.
+   * Queue page-1 searches for every department query and filter set (limited
+   * to the department's category where `categoryOf` gives one).
    * @param {{ tier: number, filterSets: string[][] }[]} tiers
+   * @param {(department: string) => string|null} [categoryOf]
    */
-  startRun(run, { tiers, departments, queriesFor, baseFilters }) {
+  startRun(run, { tiers, departments, queriesFor, baseFilters, categoryOf = () => null }) {
     transaction(this.db, () => {
       for (const { tier, filterSets } of tiers) {
         for (const department of departments) {
           for (const query of queriesFor(department)) {
-            for (const set of filterSets) this.enqueue(run, { tier, department, query, filters: [...baseFilters, ...set] });
+            for (const set of filterSets) {
+              this.enqueue(run, { tier, department, query, filters: [...baseFilters, ...set], category: categoryOf(department) });
+            }
           }
         }
       }
@@ -167,10 +173,12 @@ export class TierStore {
    * Run one search job: save what it found, then queue follow-ups (more
    * pages, or narrower searches when there are more than 1,000 results).
    * @param {{ searchPage }} source  WalmartLiveSource
-   * @param {{ keep?: (product) => boolean }} opts  e.g. only the departments in the settings
+   * @param {object} opts
+   * @param {(product) => boolean} [opts.keep]  e.g. only the settings' departments and categories
+   * @param {(id: string) => object[]} [opts.childrenOf]  a category's subcategories to split a big tier 3 search into
    * @returns {Promise<{ found: number, added?: number, setAside?: number, total: number, skipped?: string }>}
    */
-  async runJob(run, job, source, { keep = () => true } = {}) {
+  async runJob(run, job, source, { keep = () => true, childrenOf = () => [] } = {}) {
     let result;
     try {
       result = await source.searchPage({ query: job.query, filters: job.filters, lo: job.lo, hi: job.hi, start: job.start, sort: job.sort, categoryId: job.category ?? null });
@@ -196,8 +204,8 @@ export class TierStore {
         if (job.tier <= 2) this.saveProduct(run, p);
       }
       const exhausted = job.tier === 3 && added === 0 && newlySetAside === 0;
-      if (job.start === 1 && !exhausted) this.planFollowUps(run, job, total);
-      if (exhausted && job.start > 1) this.dropLaterPages(run, job);
+      if (job.start === 1) this.planFollowUps(run, job, total, { childrenOf, brands: result.brands ?? [] });
+      else if (exhausted) this.dropLaterPages(run, job);
       this.db.prepare('DELETE FROM search_queue WHERE id = ?').run(job.id);
     });
     return { found: products.length, added, setAside: newlySetAside, total };
@@ -211,8 +219,18 @@ export class TierStore {
         job.lo ?? null, job.hi ?? null, job.sort ?? null, job.category ?? null, job.start);
   }
 
-  planFollowUps(run, job, total) {
+  /**
+   * A first page's follow-ups: its later pages, or, past 1,000 results,
+   * narrower searches (see the top of this file).
+   */
+  planFollowUps(run, job, total, { childrenOf = () => [], brands = [] } = {}) {
+    const byBrand = job.filters.some((f) => f.startsWith('brand:'));
     if (total > CAP && !job.sort) {
+      const children = job.tier === 3 && job.category && job.lo == null && !byBrand ? childrenOf(job.category) : [];
+      if (children.length) {
+        for (const child of children) this.enqueue(run, { ...job, category: child.id, start: 1 });
+        return;
+      }
       if (job.lo == null) {
         for (const [lo, hi] of FIRST_BANDS) this.enqueue(run, { ...job, lo, hi, start: 1 });
         return;
@@ -223,7 +241,9 @@ export class TierStore {
         this.enqueue(run, { ...job, lo: mid, hi: job.hi, start: 1 });
         return;
       }
-      // A $1 band with more than 1,000: read it cheapest-first and dearest-first.
+      // A $1 band with more than 1,000: its top brands one by one, and the
+      // band cheapest-first and dearest-first for the rest.
+      if (!byBrand) for (const brand of brands) this.enqueue(run, { ...job, filters: [...job.filters, `brand:${brand}`], start: 1 });
       for (const sort of ['ascending', 'descending']) this.enqueue(run, { ...job, sort, start: 1 });
       return;
     }

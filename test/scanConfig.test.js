@@ -44,3 +44,36 @@ test('bad settings are reported, not thrown', () => {
   assert.equal(errors.length, 7, errors.join('; '));
   assert.deepEqual([config.schedule.endHour, config.schedule.tier3RebuildDay, config.markdownGap], [20, 'Monday', 0.1], 'falls back to the defaults');
 });
+
+test('categories.txt next to the settings: departments and left-out categories, ids give the structure', async () => {
+  const { dirname } = await import('node:path');
+  const { inLeftOutCategory } = await import('../src/lib/scanConfig.js');
+  const path = write({ stores: [{ id: '573' }] });
+  writeFileSync(join(dirname(path), 'categories.txt'), [
+    '# notes start with "#" and have no [id]',
+    'Home [4044]',
+    '  Appliances [4044_90548]',
+    '  # Bedding [4044_539103]',
+    '    Sheets [4044_539103_1]', // under a left-out category: left out too
+    '#   Bath [4044_539095]', // "#" at the start of the line works too
+    '# Books [3920]',
+    '  Kids [3920_1]',
+    'Toys [4171]',
+  ].join('\n'));
+  const { config, errors } = loadScanConfig(path);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(config.departments, ['Home', 'Toys']);
+  assert.deepEqual(config.leftOutCategories, ['4044_539103', '4044_539095']);
+  assert.equal(config.listedCategories.length, 8);
+  const leftOut = new Set(config.leftOutCategories);
+  assert.equal(inLeftOutCategory('4044_539103_1_9', leftOut), true);
+  assert.equal(inLeftOutCategory('4044_90548_4047', leftOut), false);
+  assert.equal(inLeftOutCategory(null, leftOut), false);
+});
+
+test('categories.txt: a line that isn\'t "Name [id]" is reported', async () => {
+  const { dirname } = await import('node:path');
+  const path = write({ stores: [{ id: '573' }] });
+  writeFileSync(join(dirname(path), 'categories.txt'), 'Home [4044]\n  Appliances\n');
+  assert.match(loadScanConfig(path).errors.join(), /line 2: expected "Name \[id\]"/);
+});

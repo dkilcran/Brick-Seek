@@ -181,6 +181,7 @@ export class WalmartLiveSource {
       name: item.name,
       brand: item.brandName ?? null,
       category: departmentOf(item.categoryPath),
+      categoryNode: item.categoryNode ?? null, // Walmart's category id path, e.g. "4044_90548_4047"
       imageUrl: item.largeImage ?? item.mediumImage ?? item.thumbnailImage ?? null,
       // Built here rather than taken from Walmart, so every link has the affiliate tracking (or none).
       url: walmartProductUrl(item.itemId, this.publisherId),
@@ -269,7 +270,8 @@ export class WalmartLiveSource {
    * an optional whole-dollar price band (lo..hi) and an optional price sort.
    * Returns Walmart-sold products and the total result count. Walmart's own
    * filters let some marketplace and online-only items through; those are
-   * dropped (online-only ones are kept when `keepOnlineOnly` is set).
+   * dropped (online-only ones are kept when `keepOnlineOnly` is set). `brands`:
+   * the brand facet's values (Walmart's top brands among the results).
    */
   async searchPage({ query, filters, lo = null, hi = null, start = 1, sort = null, keepOnlineOnly = false, categoryId = null }) {
     const params = { query, facet: 'on', 'facet.filter': filters, start, numItems: 25 };
@@ -280,7 +282,8 @@ export class WalmartLiveSource {
     const products = (data?.items ?? [])
       .filter((item) => item?.itemId && isWalmartSeller(item) && (keepOnlineOnly || item.offerType !== 'ONLINE_ONLY'))
       .map((item) => this.toProduct(item));
-    return { products, total: Number(data?.totalResults) || 0 };
+    const brands = (data?.facets ?? []).find((f) => f.name === 'brand')?.facetValues?.map((v) => v.name).filter(Boolean) ?? [];
+    return { products, total: Number(data?.totalResults) || 0, brands };
   }
 
   /**

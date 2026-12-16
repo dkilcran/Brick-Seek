@@ -28,8 +28,10 @@
   live check is 5-15 min, a Walmart measurement 1-2 min, a large refactor
   about an hour.
 - Tools: `node scripts/perf.mjs` (times the pages' queries on a production-size
-  database) and `scripts/boot-test.sh [commit]` (boots this tree on a database
-  made by that commit). Push only when `npm test` prints `# fail 0` (a pipe
+  database), `scripts/boot-test.sh [commit]` (boots this tree on a database
+  made by that commit) and `node scripts/categories.mjs` (refreshes
+  `config/categories.txt` from the live site's taxonomy, keeping the owner's
+  `#` choices). Push only when `npm test` prints `# fail 0` (a pipe
   through grep doesn't stop a chain on failure). The machine's clock is accurate (it matches the live
   server's Date header); compare each actual time with the estimate.
 
@@ -124,4 +126,25 @@
   all") on an unconfirmed row asks it about pickup, at most 150 a month
   (`/store-check` shows `pickupChecks`); the result stands 7 days.
 - Walmart's `categoryPath` starts with "Home Page/"; the department is the next segment.
+  Items also carry `categoryNode`, the category id path (`2637_1042319_1307155`);
+  taxonomy ids nest the same way (depth = number of `_`).
+- **Search reach (Dec 15)**: every sampled tier 3 item (39 of 39) comes back
+  when searching its own title with our filters, so items are in the index;
+  the limits are the words and the 1,000 cap. A department's name matches
+  most of the department within its category ("food" in Food: 26,535;
+  "seasonal": 36,265; "home": 15,396), far more than a subcategory's own name
+  within it (Bakery & Bread 782 vs "food" 2,067); weak: "patio & garden"
+  1,876, "auto & tires" 0 ("automotive" 1,557), "video games" 404. Food's $1
+  price bands hold 2,900-6,800 items; `facet.filter=brand:<name>` splits
+  them (Great Value $2-3: 957). The search response's facets include
+  `brand` and `category`. The bulk feeds are rate-limited harder: a 429 now
+  and then.
+- **New listings are priced over weeks** (Dec 15, Home Improvement feed,
+  200 items each: 1 priced just past the newest priced listing, 17 at
+  21.6B, 60 at 21.5B, 144 at 21.4B; Home at 21.0B: 168). Walmart's item ids
+  are shared across departments: the newest real listings sit ~21.6-21.7B
+  in all of them (~50M ids a week); far-out priced ids are old listings
+  (Electronics: Dell laptops at 88.4B, "Not available"). 8 weeks of feeds
+  is ~530 pages: Home ~225, Auto & Tires ~109, Patio & Garden ~92, Home
+  Improvement ~63, the rest under 15.
 - `msrp` of 9999 is a placeholder, not a list price.

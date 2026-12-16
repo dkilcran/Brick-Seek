@@ -76,6 +76,7 @@ function makeDay({ start, catalog, config: extra = {} }) {
   const search = fakeSearch(catalog);
   const source = {
     requests: search.requests,
+    taxonomy: async () => [{ name: 'Toys', id: '4171', children: [] }],
     async searchPage(q) {
       clock = new Date(clock.getTime() + 60000); // each search takes a minute
       return search.searchPage(q);
@@ -317,7 +318,8 @@ test('the tier 3 rebuild also searches each subcategory by name within it', asyn
     return search(q);
   };
   await day.runUntilIdle();
-  assert.deepEqual(withCategory, [['Dolls', '4171_1']], 'only product subcategories of the configured departments');
+  assert.deepEqual(withCategory, [['toys', '4171'], ['Dolls', '4171_1']],
+    'the department search within its category, then product subcategories of the configured departments');
   assert.ok(day.tiers.itemIds(3).includes('d1'), 'subcategory finds join tier 3');
   const { lastBuild } = day.checker.status().tier3;
   assert.equal(lastBuild.subcategories, 1);
@@ -371,20 +373,21 @@ const feedOver = (listings, size = 2) => (q) => {
   return { items: page, nextPage: after.length > size ? `/v1/paginated/items?category=4171&soldByWmt=true&lastDoc=${page.at(-1).itemId}` : null };
 };
 
-test('each night, the newest listings join tier 3; the first night finds where they start', async () => {
-  const day = makeDay({ start: '2026-11-03T10:30:00Z', catalog: CATALOG, config: { nightlyNewItems: true } }); // Tuesday
-  // Junk an earlier run put on the list: an episode-shaped id (passed over) and a
-  // stray id with nothing real after it (the search for the newest steps down from it).
-  for (const id of ['100', '205', '40000000002', '30000000500']) day.tiers.insertItem.run('walmart', 3, 'old', id, 'Toys', null);
+test('each night re-reads the last weeks of listings: ones priced since join tier 3, and the frontier moves', async () => {
+  const day = makeDay({ start: '2026-11-03T10:30:00Z', catalog: CATALOG, config: { nightlyNewItems: true, newItemsWeeks: 8 } }); // Tuesday
+  day.tiers.insertItem.run('walmart', 3, 'old', '205', 'Toys', null);
   day.tiers.markBuilt(3, 'old');
+  day.db.setMeta('newItems:from:walmart:Toys', '21600000000'); // the old per-department cursor places the first window
   const listings = [
-    { itemId: 5000000, name: 'Older listing the searches never found', salePrice: 3 },
-    { itemId: 150000206, name: 'New lamp', salePrice: 9 },
-    { itemId: 150000207, name: 'New rug', salePrice: 20 },
-    // Past the newest real listings, as in Walmart's Home feed: unpriced items,
-    // priced video episodes (ids ending 001-003, never available), a far-out id.
-    { itemId: 9000000000, name: 'Unpriced' },
-    ...[1, 2, 3].map((n) => ({ itemId: 40000000000 + n, name: `Episode ${n}`, salePrice: 1.99, stock: 'Not available' })),
+    { itemId: 21100000000, name: 'Older than the window', salePrice: 3 },
+    { itemId: 21300000000, name: 'Priced weeks ago, never found', salePrice: 9 },
+    { itemId: 21400000000, name: 'Not priced yet' },
+    { itemId: 21650000000, name: 'New lamp', salePrice: 20 },
+    { itemId: 21700000000, name: 'New, not priced yet' },
+    // Above the newest real listings, as in Walmart's feeds: video episodes (ids
+    // ending 001-003, never available), an old far-out listing, a 12-digit id.
+    ...[1, 2].map((n) => ({ itemId: 40000000000 + n, name: `Episode ${n}`, salePrice: 1.99, stock: 'Not available' })),
+    { itemId: 88411627680, name: 'Old laptop', salePrice: 1090, stock: 'Not available' },
     { itemId: 190052277878, name: 'Bedding with a 12-digit id', salePrice: 125.8 },
   ];
   const requests = withFeeds(day, feedOver(listings));
@@ -392,24 +395,23 @@ test('each night, the newest listings join tier 3; the first night finds where t
   day.setClock('2026-11-03T11:00:00Z');
   await day.runUntilIdle();
   const ids = day.tiers.itemIds(3);
-  assert.ok(ids.includes('150000206') && ids.includes('150000207'));
-  assert.ok(!ids.includes('5000000'), 'older listings are skipped');
-  assert.equal(day.db.getMeta('newItems:from:walmart:Toys'), '150000207');
-  const st = day.checker.status();
-  assert.equal(st.newItems.added, 2);
-  assert.ok(requests.length <= 25, `${requests.length} feed pages (once; later nights read 1-2)`);
-  assert.ok(day.lookups.some((l) => l.ids.includes('150000206')), 'new listings get tier 3 store checks');
+  for (const id of ['21300000000', '21650000000']) assert.ok(ids.includes(id), id);
+  for (const id of ['21100000000', '21400000000', '21700000000', '40000000001']) assert.ok(!ids.includes(id), `${id} left out`);
+  assert.equal(requests[0].lastDoc, String(21600000000 - 8 * 50e6), 'the window: 8 weeks of ids before the frontier');
+  assert.deepEqual(day.db.getMeta('newItems:frontiers:walmart'), [{ day: '2026-11-03', id: 21650000000 }], 'the old laptop isn\'t the frontier');
+  const { newItems } = day.checker.status();
+  assert.equal(newItems.added, 2);
+  assert.ok(day.lookups.some((l) => l.ids.includes('21650000000')), 'new listings get tier 3 store checks');
 
-  // The next night reads only what came after.
-  listings.splice(3, 0, { itemId: 150000300, name: 'Newer', salePrice: 5 });
-  const before = requests.length;
+  // The next night: what Walmart priced since joins, though it's behind the frontier.
+  listings[2].salePrice = 4;
+  listings[4].salePrice = 6;
   day.setClock('2026-11-04T10:30:00Z');
   await day.runUntilIdle();
   day.setClock('2026-11-04T11:00:00Z');
   await day.runUntilIdle();
-  assert.deepEqual(requests.slice(before).map((q) => q.lastDoc), ['150000207', '9000000000'], 'until a page with no shelf listing');
-  assert.ok(day.tiers.itemIds(3).includes('150000300'));
-  assert.equal(day.db.getMeta('newItems:from:walmart:Toys'), '150000300');
+  for (const id of ['21400000000', '21700000000']) assert.ok(day.tiers.itemIds(3).includes(id), id);
+  assert.equal(day.db.getMeta('newItems:frontiers:walmart').at(-1).id, 21700000000);
 });
 
 test('on rebuild day the new listings also go into the rebuild', async () => {
@@ -492,4 +494,77 @@ test('tier 3 store lookups drop items none of the daily stores has from the list
   day.setClock('2026-11-03T11:00:00Z');
   await day.runUntilIdle();
   assert.deepEqual(day.tiers.itemIds(3), ['onlyB', 'x1']);
+});
+
+test('tier 3: a search past 1,000 splits into subcategories (not left-out ones or shop pages), then prices, then brands', async () => {
+  const { tiers } = newStores();
+  // Toys 4171: Dolls (1,600 items: 1,200 in the $3-4 band, from two brands) and Games (300); a left-out
+  // and a shop-page subcategory with items that mustn't be searched.
+  const items = [
+    ...Array.from({ length: 1200 }, (_, i) => ({ id: `d${i}`, price: 3.5, cat: '4171_1', brand: i % 2 ? 'Barbie' : 'Generic' })),
+    ...Array.from({ length: 400 }, (_, i) => ({ id: `e${i}`, price: 10 + (i % 50), cat: '4171_1', brand: 'Barbie' })),
+    ...Array.from({ length: 300 }, (_, i) => ({ id: `g${i}`, price: 8, cat: '4171_2', brand: 'Hasbro' })),
+    ...Array.from({ length: 50 }, (_, i) => ({ id: `x${i}`, price: 5, cat: '4171_3', brand: 'Other' })),
+    ...Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, price: 5, cat: '4171_4', brand: 'Other' })),
+  ];
+  const taxonomy = { 4171: ['4171_1', '4171_2', '4171_3', '4171_4'] };
+  const names = { '4171_1': 'Dolls', '4171_2': 'Games', '4171_3': 'Puzzles', '4171_4': 'Shop Toys by Age' };
+  const requests = [];
+  const source = {
+    async searchPage({ filters, lo, hi, start, sort, categoryId }) {
+      requests.push({ categoryId, lo, hi, sort, start, brand: filters.find((f) => f.startsWith('brand:')) ?? null });
+      const brand = filters.find((f) => f.startsWith('brand:'))?.slice(6);
+      let found = items.filter((i) => (!categoryId || i.cat === categoryId || i.cat.startsWith(`${categoryId}_`))
+        && (lo == null || (i.price >= lo && i.price <= hi)) && (!brand || i.brand === brand));
+      if (sort) found = [...found].sort((a, b) => (sort === 'ascending' ? a.price - b.price : b.price - a.price));
+      const page = found.slice(start - 1, start - 1 + PAGE);
+      const brands = [...new Set(found.map((i) => i.brand))].slice(0, 2); // Walmart lists its top brands
+      return { total: found.length, brands, products: page.map((i) => ({ id: i.id, price: i.price, name: i.id, category: 'Toys', seller: { isRetailer: true } })) };
+    },
+  };
+  const childrenOf = (id) => (taxonomy[id] ?? []).map((c) => ({ id: c, name: names[c] }))
+    .filter((c) => c.id !== '4171_3' && !/shop .* by/i.test(c.name)); // Puzzles left out; a shop page
+  tiers.startRun('r', { tiers: [{ tier: 3, filterSets: [[]] }], departments: ['Toys'], queriesFor: () => ['toys'], baseFilters: [], categoryOf: () => '4171' });
+  let job;
+  while ((job = tiers.nextJob('r'))) await tiers.runJob('r', job, source, { childrenOf });
+  const searched = new Set(requests.map((r) => r.categoryId));
+  assert.deepEqual([...searched].sort(), ['4171', '4171_1', '4171_2'], 'split into subcategories, skipping the left-out one and the shop page');
+  assert.ok(!requests.some((r) => r.categoryId === '4171' && r.lo != null), 'no price bands where subcategories split it');
+  assert.ok(requests.some((r) => r.categoryId === '4171_1' && r.lo === 3 && r.hi === 4 && r.brand === 'brand:Generic'), 'a crowded $1 band splits by brand');
+  const listed = new Set(tiers.db.prepare("SELECT item_id FROM tier_items WHERE run = 'r'").all().map((r) => r.item_id));
+  for (const id of ['d0', 'd1', 'd1199', 'e399', 'g299']) assert.ok(listed.has(id), id);
+  assert.ok(!listed.has('x0') && !listed.has('s0'));
+  assert.equal(listed.size, 1900, 'every Dolls and Games item reached');
+});
+
+test('tier 3: a first page with nothing new still gets its later pages; a later one with nothing new ends them', async () => {
+  const { tiers } = newStores();
+  const known = Array.from({ length: 25 }, (_, i) => ({ id: `k${i}`, price: 2 }));
+  const fresh = Array.from({ length: 50 }, (_, i) => ({ id: `n${i}`, price: 2 }));
+  // Page 1 all known (e.g. a subcategory whose top items its parent search listed), page 2 new.
+  const source = fakeSearch({ all: [...known, ...fresh] });
+  for (const k of known) tiers.insertItem.run('walmart', 3, 'r', k.id, 'Toys', null);
+  tiers.startRun('r', { tiers: [{ tier: 3, filterSets: [[]] }], departments: ['Toys'], queriesFor: () => ['toys'], baseFilters: [] });
+  let job;
+  while ((job = tiers.nextJob('r'))) await tiers.runJob('r', job, source);
+  assert.deepEqual(source.requests.map((r) => r.start), [1, 26, 51]);
+  assert.equal(tiers.count(3, 'r'), 75);
+});
+
+test('the settings\' left-out categories: items in them aren\'t kept, and they and unlisted shop pages aren\'t searched', () => {
+  const { db, tiers } = newStores();
+  const checker = new StoreChecker({ source: {}, db, tiers, loadConfig: () => ({}) });
+  const config = { departments: ['Home'], leftOutCategories: ['4044_2'], listedCategories: ['4044', '4044_1', '4044_2', '4044_3'] };
+  const keep = checker.keepProduct(config);
+  assert.equal(keep({ id: '1', category: 'Home', categoryNode: '4044_1_5' }), true);
+  assert.equal(keep({ id: '2', category: 'Home', categoryNode: '4044_2_5' }), false, 'in a left-out category');
+  assert.equal(keep({ id: '3', category: 'Toys', categoryNode: '4171_1' }), false, 'another department');
+  const taxonomy = [{ id: '4044', name: 'Home', children: [
+    { id: '4044_1', name: 'Bath', children: [{ id: '4044_1_1', name: 'Towels' }, { id: '4044_1_2', name: 'Shop by Brand' }] },
+    { id: '4044_2', name: 'Bedding' },
+    { id: '4044_3', name: 'Featured Shops' }, // listed in the file and not left out: the owner's choice wins
+  ] }];
+  const childrenOf = checker.childrenOf(config, taxonomy);
+  assert.deepEqual(childrenOf('4044').map((c) => c.name), ['Bath', 'Featured Shops']);
+  assert.deepEqual(childrenOf('4044_1').map((c) => c.name), ['Towels'], 'a shop page below the file\'s levels is skipped');
 });

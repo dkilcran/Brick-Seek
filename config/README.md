@@ -1,10 +1,38 @@
 # Store scan settings
 
 `store-scan.json` controls how the site finds markdowns at your nearby
-Walmarts. Edit it on GitHub (open the file, click the pencil, commit); the
+Walmarts, and `categories.txt` which of Walmart's departments and categories
+it covers. Edit them on GitHub (open the file, click the pencil, commit); the
 site redeploys and picks up the change. Check the result at
 `/api/walmart/scan-config` on the live site, and daily progress at
 `/api/walmart/store-check`.
+
+## Departments and categories (`categories.txt`)
+
+Walmart's category tree, two levels deep (department, then category), one per
+line with Walmart's id in brackets:
+
+```
+Home [4044]
+  Appliances [4044_90548]
+  # Bedding [4044_539103]
+# Books [3920]
+```
+
+A `#` in front of a name leaves that department or category, and everything
+under it, out: of the searches, the nightly new listings and the store checks
+(deal pages filter whole departments). Remove the `#` to put it back. Lines
+under a left-out line are left out too, even without their own `#`. The ids
+say what's under what (`4044_90548` is under `4044`), so a `#` at the start
+of the line works as well as one before the name. Categories deeper than the
+file follow the one above them, except that shop pages ("Shop by Brand",
+"Featured Shops", deals, gift guides, "@ Manual Shelves") are skipped there.
+Shop pages in the file start out with a `#`; remove it to include one.
+
+`node scripts/categories.mjs` refreshes the file from Walmart's current tree
+and keeps your choices (`node scripts/categories.mjs 3` adds a third level,
+~21,000 lines). New categories start out included under an included parent;
+new departments start out left out.
 
 Everything runs on Walmart's free affiliate API: its search and deal feeds
 build the item lists, and its item lookup with a store number returns that
@@ -28,16 +56,25 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    4. tier 1 + store-level deals (Walmart's Clearance flag at a store, or a
       **Markdown**, see below) at all other stores
    5. Walmart.com's own price and was-price for every deal item
-3. With `nightlyNewItems`: each department's newest Walmart listings (its
-   feed, sold by Walmart, after the newest item seen the night before) join
-   the tier 3 list. Walmart numbers new listings above older ones; the first
-   night finds where they start, so older listings aren't read.
+3. With `nightlyNewItems`: each department's recent Walmart listings (its
+   feed, sold by Walmart, in item-number order) join the tier 3 list once
+   Walmart has priced them. Walmart numbers new listings above older ones but
+   prices them over weeks (Dec 15: 1 of the newest 200 priced in Home
+   Improvement, 144 of 200 a few weeks older), so each night re-reads the
+   last `newItemsWeeks` weeks of listings (8: ~530 feed pages, 20-30 minutes;
+   Home alone ~225). `/store-check` shows the window (`newItems.from` to
+   `frontier`, the newest listing the night before).
 4. On `schedule.tier3RebuildDay` (Monday): rebuild the **tier 3** list
-   (everything sold by Walmart in stores in your departments) from department
-   searches and every subcategory (`tier3Subcategories`). A search page
-   that finds nothing new ends that search: every item on it is already
-   listed, or was set aside earlier in the build (another department,
-   excluded from Walmart's API). (Walmart's store-brand feeds were tried and
+   (everything sold by Walmart in stores in your departments). Each
+   department is searched with its words (`departmentQueries`, or its name:
+   "food" finds 26,500 in-store Food items), limited to its category; a
+   search with more than 1,000 results is split into the category's
+   subcategories (all levels of Walmart's tree, less left-out ones), then
+   price bands. With `tier3Subcategories`, each subcategory is also searched
+   by its own name. A later page that finds nothing new ends its search:
+   every item on it is already listed, or was set aside earlier in the build
+   (another department, a left-out category, excluded from Walmart's API).
+   (Walmart's store-brand feeds were tried and
    removed: mostly old listings Walmart no longer knows.) Last week's list
    is kept and the finds are added (search can't list everything), except
    items sold online only or excluded from Walmart's API; items none of the
@@ -51,8 +88,11 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    continuing where the previous day stopped, so the whole list keeps cycling.
 
 Steps 1-2 always finish, even past `endAt`. Walmart's search returns at most
-1,000 results, so big searches are split into price bands ($1 minimum), and a
-crowded $1 band is read sorted both ways.
+1,000 results, so big searches are split (tier 3: into subcategories first),
+then into price bands ($1 minimum); a crowded $1 band is searched brand by
+brand for its top brands (Walmart's brand facet) and read sorted both ways for
+the rest. Food's $1 bands hold up to ~6,800 in-store items, so without the
+splits most of a band was out of reach.
 
 ## Settings
 
@@ -63,12 +103,12 @@ crowded $1 band is read sorted both ways.
 | `stores` | Walmart stores to track. `label` is just for you. Find store numbers at `/api/walmart/stores?zip=XXXXX&limit=50`. |
 | `dailyStores` | Full checks every day, and tier 3 slices (home and work stores). |
 | `rotatingStoresPerDay` | How many of the other stores also get the full checks each day, taking turns. |
-| `departments` | Departments searched for the tier lists. Names must match the list below. |
-| `departmentQueries` | Search words per department (Walmart's search needs text). Departments not listed use their own name. |
+| `departmentQueries` | Search words per department (Walmart's search needs text). Departments not listed use their own name, which works for most ("food": 26,535 in-store items in Food; "seasonal": 36,265) but not all ("auto & tires": 0, so Auto & Tires uses "automotive", "auto", ...). The departments themselves are in `categories.txt`. |
 | `baseFilters` | Filters on every search: `retailer_type:Walmart` (sold by Walmart), `fulfillment_method:In-store` (carried in stores). |
 | `tiers` | The deal filters for tier 1 (`"1"`) and tier 2 (`"2"`); each filter is its own search pass. |
-| `tier3Subcategories` | `true` (default): the weekly Tier 3 rebuild also searches every Walmart subcategory of your departments by its own name, limited to that subcategory (in stores, sold by Walmart). About 900 subcategories, ~4,200 searches; it continues the next day if unfinished. `false` turns it off. |
-| `nightlyNewItems` | `true` (default): each night after the store checks, add each department's newest Walmart listings to Tier 3. `false` turns it off. |
+| `tier3Subcategories` | `true` (default): the weekly Tier 3 rebuild also searches every Walmart category of your departments by its own name, limited to that category (in stores, sold by Walmart), as a second way in next to the department words. `false` turns it off. |
+| `nightlyNewItems` | `true` (default): each night after the store checks, add each department's recent Walmart listings to Tier 3 once priced. `false` turns it off. |
+| `newItemsWeeks` | How many weeks of recent listings the nightly new listings re-read (1-26, default 8). More weeks catch more items Walmart priced late, at ~65 feed pages (~3 minutes) a week. |
 | `dealFeeds` | `true` (default): after the morning search, also read Walmart's Clearance, Rollback and Reduced Price feeds (sold by Walmart only) into the lists. `false` turns them off. |
 | `markdownPercent` | A store price at least this many percent below the item's highest valid store price (current, sold by Walmart, at any store, or that store's own earlier price) is labeled **Markdown**. Default 10. |
 | `restartChecks` | Change this to any new value to restart today's cycle right away. |
@@ -98,51 +138,3 @@ against its was-price (or the highest store price when there's none);
 Markdowns against the highest valid store price.
 
 Progress: `/api/walmart/store-check`.
-
-## Departments
-
-Walmart's top-level departments, as of October 2026. Ones marked † rarely
-have shelf items worth scanning (services, online-only catalogs, themed
-cross-listings of items already in other departments).
-
-- Arts Crafts & Sewing
-- Auto & Tires
-- Baby
-- Beauty
-- Books †
-- Cell Phones
-- Clothing
-- Collectibles †
-- Electronics
-- Food
-- Health and Medicine
-- Home
-- Home Improvement
-- Household Essentials
-- Industrial & Scientific †
-- Jewelry
-- Kids
-- Miscellaneous †
-- Movies & TV Shows
-- Music
-- Musical Instruments
-- Office Supplies
-- Party & Occasions
-- Patio & Garden
-- Personal Care
-- Pets
-- Pharmacy †
-- Premium Beauty
-- Seasonal
-- Shop by Movie †
-- Shop by Seller †
-- Shop by TV Show †
-- Shop by Video Game †
-- Shop with Purpose †
-- Sports & Outdoors
-- Subscriptions †
-- Toys
-- Video Games
-- View In Your Home †
-- Walmart for Business †
-- Walmart MoneyCenter †
