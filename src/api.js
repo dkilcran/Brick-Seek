@@ -269,7 +269,8 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
       return { items: adapter.tierStore.sample(clampInt(query.get('n'), 40, 1, 200), { kept: query.get('kept') === '1' }) };
     }],
 
-    // Walmart's category tree below a category (or the top level): names and ids.
+    // Walmart's category tree below a category (or the top level): names and ids, with how many
+    // categories each has below it.
     ['GET', '/api/:retailer/debug/taxonomy', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
       if (!adapter.source?.taxonomy) throw new HttpError(501, 'Live mode only');
@@ -286,6 +287,10 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
       const node = id ? find(all) : { name: 'All', children: all };
       if (!node) throw new HttpError(404, 'No such category');
       const count = (c) => 1 + (c.children ?? []).reduce((n, x) => n + count(x), 0);
+      // tree=N: the nested tree N levels deep (names and ids), e.g. for scripts/categories.mjs.
+      const depth = clampInt(query.get('tree'), 0, 0, 10);
+      const nest = (c, level) => ({ id: c.id, name: c.name, ...(level < depth && c.children?.length ? { children: c.children.map((x) => nest(x, level + 1)) } : {}) });
+      if (depth) return { id: node.id ?? null, name: node.name, children: (node.children ?? []).map((c) => nest(c, 1)) };
       return { id: node.id ?? null, name: node.name, children: (node.children ?? []).map((c) => ({ id: c.id, name: c.name, subcategories: count(c) - 1 })) };
     }],
   ].map(([method, pattern, handler]) => ({ method, pattern, handler, ...compile(pattern) }));
