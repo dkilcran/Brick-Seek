@@ -15,8 +15,8 @@ test('the shipped settings file is valid', () => {
   const loaded = loadScanConfig();
   assert.deepEqual(loaded.errors, []);
   const { config } = loaded;
-  assert.equal(config.stores.length, 23);
-  assert.deepEqual(config.dailyStores, ['573', '4590', '1599']);
+  assert.equal(config.stores.length, 24);
+  assert.deepEqual(config.dailyStores, ['573', '4590', '1599', '96']);
   assert.ok(config.departments.includes('Home'));
   assert.deepEqual([config.schedule.productListHour, config.schedule.storeChecksHour, config.schedule.endHour], [4, 5, 23 + 55 / 60]);
   assert.deepEqual([config.dealFeeds, config.tier3Subcategories, config.markdownGap], [true, true, 0.1]);

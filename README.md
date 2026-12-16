@@ -42,7 +42,7 @@ night (Chicago time), paced at about 28 calls a minute:
    `config/categories.txt`, then Walmart's deal feeds (sold by Walmart only).
 2. **5:00, store checks:** the item lookup with a store number returns that
    store's price, stock, Clearance flag and was-price. Deal items are checked at
-   the 3 daily stores and 4 rotating ones, Clearance and store deals at the
+   the 4 daily stores and 4 rotating ones, Clearance and store deals at the
    other tracked stores, and Walmart.com's own price for every deal item.
 3. **Tier 3:** the list of everything Walmart sells in stores in those
    departments: on Mondays department and subcategory searches add to it,

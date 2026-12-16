@@ -101,12 +101,17 @@
     {
       "id": "4611",
       "label": "Shawnee Supercenter, 5701 Silverheel St"
+    },
+    {
+      "id": "96",
+      "label": "Harrisonville Supercenter, 1700 N State Route 291"
     }
   ],
   "dailyStores": [
     "573",
     "4590",
-    "1599"
+    "1599",
+    "96"
   ],
   "rotatingStoresPerDay": 4,
   "departmentQueries": {
