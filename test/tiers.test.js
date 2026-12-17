@@ -568,3 +568,18 @@ test('the settings\' left-out categories: items in them aren\'t kept, and they a
   assert.deepEqual(childrenOf('4044').map((c) => c.name), ['Bath', 'Featured Shops']);
   assert.deepEqual(childrenOf('4044_1').map((c) => c.name), ['Towels'], 'a shop page below the file\'s levels is skipped');
 });
+
+test('turning nightly new listings off during a run stops it and withdraws its additions no store has answered for', async () => {
+  const day = makeDay({ start: '2026-11-03T12:00:00Z', catalog: CATALOG, config: { nightlyNewItems: false } }); // Tuesday
+  for (const id of ['21300000000', '21400000000', '21500000000', '205']) day.tiers.insertItem.run('walmart', 3, 'old', id, 'Toys', null);
+  day.tiers.markBuilt(3, 'old');
+  // 21400000000 was found by a search and has a store price; 205 is outside the window.
+  day.db.recordStorePrices('walmart', 'A', [{ itemId: '21400000000', price: 4, seller: 'Walmart.com', inStock: true }], '2026-11-02');
+  day.checker.state = { day: '2026-11-03', phase: 'newItems', listRun: '2026-11-03:t12', searches: 0, lookups: 0, rows: 0, tier3Lookups: 0, probeStores: ['A', 'B'],
+    newItems: { jobs: [{ department: 'Toys', category: '4171' }], index: 0, query: null, pages: 3, jobPages: 3, from: 21200000000, frontier: 21600000000, newest: 21600000000 } };
+  await day.checker.step();
+  assert.deepEqual(day.tiers.itemIds(3).sort(), ['205', '21400000000']);
+  const st = day.checker.status();
+  assert.equal(st.phase, 'tier3');
+  assert.equal(st.newItems.withdrawn, 2);
+});

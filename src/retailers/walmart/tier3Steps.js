@@ -33,6 +33,14 @@ export const tier3Steps = {
   async newItemsStep(state, config) {
     const current = this.tiers.builtRun(3);
     const f = state.newItems;
+    if (!config.nightlyNewItems) {
+      // Turned off during a run: also withdraw what the run added that no store
+      // has answered for yet (Dec 17: the feeds are mostly items Walmart sells
+      // online only, and they don't say which; 42,116 were added in 4 departments).
+      const withdrawn = f?.from ? this.tiers.dropUncheckedTier3(f.from, f.frontier + FRONTIER_JUMP) : 0;
+      this.state = { ...state, phase: this.tier3Phase(state, config), newItemsDoneAt: this.now().toISOString(), newItemsWithdrawn: withdrawn };
+      return true;
+    }
     if (!current || this.pastEnd(config) || f?.index >= f?.jobs.length) {
       if (f?.newest) this.saveFrontier(state.day, f.newest);
       this.state = { ...state, phase: this.tier3Phase(state, config), newItemsDoneAt: this.now().toISOString() }; // tier3build if one is under way

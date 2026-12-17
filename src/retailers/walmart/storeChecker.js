@@ -390,7 +390,7 @@ export class StoreChecker {
         departmentsDone: s.newItems.index, departments: s.newItems.jobs.length, pages: s.newItems.pages,
         items: s.newItems.items, added: s.newItems.added, alreadyListed: s.newItems.alreadyListed ?? null,
         notListings: s.newItems.notListings ?? null, otherSeller: s.newItems.otherSeller, otherDepartments: s.newItems.skipped,
-        doneAt: s.newItemsDoneAt ?? null,
+        doneAt: s.newItemsDoneAt ?? null, withdrawn: s.newItemsWithdrawn ?? null,
         // The window read: from the newest listing id of `weeks` ago to past the frontier (last
         // night's newest); newest: tonight's.
         weeks: config?.newItemsWeeks ?? null, from: s.newItems.from ?? null, frontier: s.newItems.frontier ?? null,

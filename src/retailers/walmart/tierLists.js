@@ -324,6 +324,17 @@ export class TierStore {
       .all(this.retailer, this.builtRun(3), n);
   }
 
+  /**
+   * Remove from every tier 3 list the items with ids from `fromId` to `toId`
+   * that no store has a price for (e.g. a night's new listings, not checked
+   * in a store yet). @returns {number} rows removed
+   */
+  dropUncheckedTier3(fromId, toId) {
+    return this.db.prepare(`DELETE FROM tier_items WHERE retailer = ? AND tier = 3 AND CAST(item_id AS INTEGER) BETWEEN ? AND ?
+      AND NOT EXISTS (SELECT 1 FROM store_latest l WHERE l.retailer = tier_items.retailer AND l.item_id = tier_items.item_id)`)
+      .run(this.retailer, Number(fromId), Number(toId)).changes;
+  }
+
   /** Remove items from every tier 3 list (current and any rebuild). */
   dropFromTier3(ids) {
     const drop = this.db.prepare('DELETE FROM tier_items WHERE retailer = ? AND tier = 3 AND item_id = ?');

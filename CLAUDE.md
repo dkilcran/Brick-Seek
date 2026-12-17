@@ -147,4 +147,9 @@
   (Electronics: Dell laptops at 88.4B, "Not available"). 8 weeks of feeds
   is ~530 pages: Home ~225, Auto & Tires ~109, Patio & Garden ~92, Home
   Improvement ~63, the rest under 15.
+- **The feeds don't say what's in stores** (no `offerType`; `/items` has it).
+  Dec 17, the first 8-week nightly read added 42,116 items to tier 3 in 4
+  departments (309 pages; 90 already listed): mostly Walmart.com-only items.
+  The feeds also hit 429s hard: 157 of 652 calls in an hour. Nightly new
+  listings are off until they check each candidate with `/items` first.
 - `msrp` of 9999 is a placeholder, not a list price.

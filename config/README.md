@@ -107,7 +107,7 @@ splits most of a band was out of reach.
 | `baseFilters` | Filters on every search: `retailer_type:Walmart` (sold by Walmart), `fulfillment_method:In-store` (carried in stores). |
 | `tiers` | The deal filters for tier 1 (`"1"`) and tier 2 (`"2"`); each filter is its own search pass. |
 | `tier3Subcategories` | `true` (default): the weekly Tier 3 rebuild also searches every Walmart category of your departments by its own name, limited to that category (in stores, sold by Walmart), as a second way in next to the department words. `false` turns it off. |
-| `nightlyNewItems` | `true` (default): each night after the store checks, add each department's recent Walmart listings to Tier 3 once priced. `false` turns it off. |
+| `nightlyNewItems` | `true`: each night after the store checks, add each department's recent Walmart listings to Tier 3 once priced. Off (`false`) since Dec 17: the feeds don't say which items are in stores, and the first 8-week read added 42,116 mostly online-only items. Turning it off during a run stops the run and withdraws its additions no store has a price for. |
 | `newItemsWeeks` | How many weeks of recent listings the nightly new listings re-read (1-26, default 8). More weeks catch more items Walmart priced late, at ~65 feed pages (~3 minutes) a week. |
 | `dealFeeds` | `true` (default): after the morning search, also read Walmart's Clearance, Rollback and Reduced Price feeds (sold by Walmart only) into the lists. `false` turns them off. |
 | `markdownPercent` | A store price at least this many percent below the item's highest valid store price (current, sold by Walmart, at any store, or that store's own earlier price) is labeled **Markdown**. Default 10. |
