@@ -56,9 +56,10 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    4. tier 1 + store-level deals (Walmart's Clearance flag at a store, or a
       **Markdown**, see below) at all other stores
    5. Walmart.com's own price and was-price for every deal item
-3. With `nightlyNewItems`: each department's recent Walmart listings (its
-   feed, sold by Walmart, in item-number order) join the tier 3 list once
-   Walmart has priced them. Walmart numbers new listings above older ones but
+3. With `nightlyNewItems`: the recent Walmart listings of `newItemsDepartments`
+   (each one's feed, sold by Walmart, in item-number order) join the tier 3
+   list once Walmart has priced them and a Walmart.com lookup says they're
+   sold in stores. Walmart numbers new listings above older ones but
    prices them over weeks (Dec 15: 1 of the newest 200 priced in Home
    Improvement, 144 of 200 a few weeks older), so each night re-reads the
    last `newItemsWeeks` weeks of listings (8: ~530 feed pages, 20-30 minutes;
@@ -107,7 +108,8 @@ splits most of a band was out of reach.
 | `baseFilters` | Filters on every search: `retailer_type:Walmart` (sold by Walmart), `fulfillment_method:In-store` (carried in stores). |
 | `tiers` | The deal filters for tier 1 (`"1"`) and tier 2 (`"2"`); each filter is its own search pass. |
 | `tier3Subcategories` | `true` (default): the weekly Tier 3 rebuild also searches every Walmart category of your departments by its own name, limited to that category (in stores, sold by Walmart), as a second way in next to the department words. `false` turns it off. |
-| `nightlyNewItems` | `true`: each night after the store checks, add each department's recent Walmart listings to Tier 3 once priced. Off (`false`) since Dec 17: the feeds don't say which items are in stores, and the first 8-week read added 42,116 mostly online-only items. Turning it off during a run stops the run and withdraws its additions no store has a price for. |
+| `nightlyNewItems` | `true`: each night after the store checks, add the recent Walmart listings of `newItemsDepartments` to Tier 3 once priced and sold in stores. The feeds don't say which items are in stores, so each listing not known yet is looked up on Walmart.com first (20 per lookup) and only store items join; online-only answers are remembered. (Dec 17, without that check, the first 8-week read added 43,499 mostly online-only items.) Turning it off during a run stops the run and withdraws its additions no store has a price for. |
+| `newItemsDepartments` | The departments whose new listings are read (default: all). `["Food", "Toys"]` since Dec 19: in a Dec 18 sample, Food's and some of Toys' recent listings are sold in stores, while Home's and Auto & Tires' were all online only. |
 | `newItemsWeeks` | How many weeks of recent listings the nightly new listings re-read (1-26, default 8). More weeks catch more items Walmart priced late, at ~65 feed pages (~3 minutes) a week. |
 | `dealFeeds` | `true` (default): after the morning search, also read Walmart's Clearance, Rollback and Reduced Price feeds (sold by Walmart only) into the lists. `false` turns them off. |
 | `markdownPercent` | A store price at least this many percent below the item's highest valid store price (current, sold by Walmart, at any store, or that store's own earlier price) is labeled **Markdown**. Default 10. |

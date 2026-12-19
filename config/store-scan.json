@@ -142,7 +142,8 @@
       "special_offers:Reduced Price"
     ]
   },
-  "nightlyNewItems": false,
+  "nightlyNewItems": true,
+  "newItemsDepartments": ["Food", "Toys"],
   "newItemsWeeks": 8,
   "markdownPercent": 10,
   "restartChecks": "2026-10-30 20:10"

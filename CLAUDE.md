@@ -150,6 +150,10 @@
 - **The feeds don't say what's in stores** (no `offerType`; `/items` has it).
   Dec 17, the first 8-week nightly read added 42,116 items to tier 3 in 4
   departments (309 pages; 90 already listed): mostly Walmart.com-only items.
-  The feeds also hit 429s hard: 157 of 652 calls in an hour. Nightly new
-  listings are off until they check each candidate with `/items` first.
+  The feeds also hit 429s hard: 157 of 652 calls in an hour. Dec 18, one
+  page per department at ~21.35B, priced listings by `/items` offerType:
+  Auto & Tires 58 of 58 online only, Home 42 of 42, Toys 17 of 27, Food 0
+  of 55 (all also in stores). Since Dec 19 nightly new listings look each
+  unknown candidate up (`/items`, 20 per call) and add only store items,
+  for `newItemsDepartments` (Food, Toys).
 - `msrp` of 9999 is a placeholder, not a list price.

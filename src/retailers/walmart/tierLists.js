@@ -335,6 +335,13 @@ export class TierStore {
       .run(this.retailer, Number(fromId), Number(toId)).changes;
   }
 
+  /** The ids among `ids` on a tier's list in `run`. */
+  listedIn(run, tier, ids) {
+    const rows = this.db.prepare(`SELECT t.item_id FROM json_each(?) j CROSS JOIN tier_items t
+      ON t.retailer = ? AND t.tier = ? AND t.run = ? AND t.item_id = j.value`).all(JSON.stringify(ids.map(String)), this.retailer, tier, run);
+    return new Set(rows.map((r) => r.item_id));
+  }
+
   /** Remove items from every tier 3 list (current and any rebuild). */
   dropFromTier3(ids) {
     const drop = this.db.prepare('DELETE FROM tier_items WHERE retailer = ? AND tier = 3 AND item_id = ?');
@@ -354,18 +361,22 @@ export class TierStore {
    * lists. Deal feeds (job.offer): Clearance to tier 1, Rollback / Reduced
    * Price to tier 2. Tier 3 feeds (job.tier 3): shelf listings only (see
    * isShelfListing), added to every run given. Items another seller sells, or
-   * outside the kept departments, are skipped. Counts how many were already
-   * listed, and returns the highest shelf listing's id.
+   * outside the kept departments, are skipped; so are items not yet listed
+   * that `admit` turns down (tier 3: not known to be sold in stores). Counts
+   * how many were already listed, and returns the highest shelf listing's id.
    * @param {string|string[]} runs
    * @param {{ offer?: 'clearance'|'rollback'|'reduced', tier?: 3, department: string }} job
-   * @param {(item) => object} toProduct  the source's item -> product
+   * @param {object} opts
+   * @param {(item) => object} opts.toProduct  the source's item -> product
+   * @param {(product) => boolean} [opts.keep]  e.g. the settings' departments
+   * @param {(product) => boolean} [opts.admit]  whether an item not listed yet may join
    */
-  addFeedItems(runs, job, items, { toProduct, keep = () => true }) {
+  addFeedItems(runs, job, items, { toProduct, keep = () => true, admit = () => true }) {
     const tier = job.tier ?? (job.offer === 'clearance' ? 1 : 2);
     const targets = [].concat(runs);
     const run = targets[0];
     const has = this.db.prepare('SELECT 1 FROM tier_items WHERE retailer = ? AND tier = ? AND run = ? AND item_id = ?');
-    const out = { items: 0, otherSeller: 0, added: 0, alreadyListed: 0, skipped: 0, notListings: 0, lastListingId: null };
+    const out = { items: 0, otherSeller: 0, added: 0, alreadyListed: 0, skipped: 0, notListings: 0, notInStores: 0, lastListingId: null };
     transaction(this.db, () => {
       for (const item of items ?? []) {
         if (!item?.itemId) continue;
@@ -377,6 +388,7 @@ export class TierStore {
         if (listing && (out.lastListingId === null || Number(p.id) > Number(out.lastListingId))) out.lastListingId = p.id;
         if (!keep(p)) { out.skipped += 1; continue; }
         if (has.get(this.retailer, tier, run, p.id)) out.alreadyListed += 1;
+        else if (!admit(p)) { out.notInStores += 1; continue; }
         else out.added += 1;
         for (const r of targets) this.insertItem.run(this.retailer, tier, r, p.id, job.department, tier === 2 ? job.offer : null);
         if (tier <= 2) this.saveProduct(run, p);

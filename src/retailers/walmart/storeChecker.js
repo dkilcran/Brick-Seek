@@ -390,6 +390,9 @@ export class StoreChecker {
         departmentsDone: s.newItems.index, departments: s.newItems.jobs.length, pages: s.newItems.pages,
         items: s.newItems.items, added: s.newItems.added, alreadyListed: s.newItems.alreadyListed ?? null,
         notListings: s.newItems.notListings ?? null, otherSeller: s.newItems.otherSeller, otherDepartments: s.newItems.skipped,
+        // Listings not on the list yet that a Walmart.com lookup (20 per call) found not sold in stores.
+        notInStores: s.newItems.notInStores ?? null, lookups: s.newItems.lookedUp ?? null,
+        departmentsRead: s.newItems.jobs.map((j) => j.department),
         doneAt: s.newItemsDoneAt ?? null, withdrawn: s.newItemsWithdrawn ?? null,
         // The window read: from the newest listing id of `weeks` ago to past the frontier (last
         // night's newest); newest: tonight's.

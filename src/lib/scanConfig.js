@@ -140,6 +140,8 @@ function readScanConfig(path) {
   for (const f of [...baseFilters, ...tierFilters[1], ...tierFilters[2]]) {
     if (!FILTER.test(f)) errors.push(`Filter ${JSON.stringify(f)} should look like "special_offers:Clearance"`);
   }
+  const newItemsDepartments = strings(raw.newItemsDepartments);
+  for (const d of newItemsDepartments) if (!departments.includes(d)) errors.push(`newItemsDepartments: "${d}" isn't an included department in categories.txt`);
   const newItemsWeeks = raw.newItemsWeeks == null ? 8 : Number(raw.newItemsWeeks);
   if (!(Number.isInteger(newItemsWeeks) && newItemsWeeks >= 1 && newItemsWeeks <= 26)) errors.push('"newItemsWeeks" should be a whole number of weeks from 1 to 26, like 8');
   const markdownPercent = raw.markdownPercent == null ? 10 : Number(raw.markdownPercent);
@@ -164,6 +166,8 @@ function readScanConfig(path) {
       dealFeeds: raw.dealFeeds !== false,
       tier3Subcategories: raw.tier3Subcategories !== false,
       nightlyNewItems: raw.nightlyNewItems !== false,
+      // The departments whose recent listings are read nightly (none listed: all of them).
+      newItemsDepartments,
       // How many weeks of recent listings the nightly new listings re-read (Walmart prices new listings over weeks).
       newItemsWeeks: Number.isInteger(newItemsWeeks) && newItemsWeeks >= 1 && newItemsWeeks <= 26 ? newItemsWeeks : 8,
       markdownGap: markdownPercent > 0 && markdownPercent < 100 ? markdownPercent / 100 : 0.1,

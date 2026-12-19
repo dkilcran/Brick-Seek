@@ -4,7 +4,7 @@
 //   tier3      store lookups of the next tier 3 items at the daily stores
 // Methods of StoreChecker (mixed into its prototype), so `this` is the checker.
 import { weekdayOf } from '../../lib/scanSchedule.js';
-import { LOOKUP_BATCH as BATCH } from './liveSource.js';
+import { LOOKUP_BATCH as BATCH, isWalmartSeller } from './liveSource.js';
 import { FEED_COUNTS, addCounts, isShelfListing } from './tierLists.js';
 
 const NEW_ITEM_PAGES = 300; // per department per night (8 weeks: Home ~225 pages, most departments under 15)
@@ -53,17 +53,20 @@ export const tier3Steps = {
         return true;
       }
       const from = this.windowStart(state.day, config.newItemsWeeks ?? 8, frontier);
+      const only = config.newItemsDepartments ?? [];
+      const jobs = (await this.departmentCategories(config)).filter((j) => !only.length || only.includes(j.department));
       this.state = {
         ...state,
-        newItems: { jobs: await this.departmentCategories(config), index: 0, query: null, pages: 0, jobPages: 0, from, frontier, newest: frontier, ...addCounts({}, {}) },
+        newItems: { jobs, index: 0, query: null, pages: 0, jobPages: 0, from, frontier, newest: frontier, ...addCounts({}, {}) },
       };
       return true;
     }
     const job = f.jobs[f.index];
     const page = await this.feedPage(f.query ?? { category: job.category, soldByWmt: 'true', lastDoc: String(f.from) });
     const building = this.meta('tier3:building');
+    const { admit, lookedUp } = await this.soldInStores(page.items, current, config, state.day);
     const got = this.tiers.addFeedItems(building ? [current, building] : [current], { tier: 3, department: job.department }, page.items,
-      { toProduct: this.toProduct, keep: this.keepProduct(config) });
+      { toProduct: this.toProduct, keep: this.keepProduct(config), admit: (p) => admit.has(p.id) });
     const listingIds = page.items.filter(isShelfListing).map((i) => Number(i.itemId));
     const newest = Math.max(f.newest, ...listingIds.filter((id) => id <= f.frontier + FRONTIER_JUMP));
     const pastFrontier = !listingIds.length && page.items.every((i) => Number(i.itemId) > f.frontier);
@@ -72,10 +75,34 @@ export const tier3Steps = {
       ...state,
       newItems: {
         ...f, index: done ? f.index + 1 : f.index, query: done ? null : page.next, pages: f.pages + 1, jobPages: done ? 0 : f.jobPages + 1, newest,
-        ...addCounts(f, got, [...FEED_COUNTS, 'alreadyListed', 'notListings']),
+        ...addCounts(f, { ...got, lookedUp }, [...FEED_COUNTS, 'alreadyListed', 'notListings', 'notInStores', 'lookedUp']),
       },
     };
     return true;
+  },
+
+  /**
+   * Which of a feed page's priced, kept listings that aren't on the list yet
+   * Walmart sells in stores. The feeds don't say (Dec 17: 43,499 were added
+   * in 4 departments, mostly Walmart.com-only), so each one not known yet is
+   * looked up on Walmart.com first (offerType; 20 per call) and the answer
+   * saved: sold online only (skipped from then on), sold in stores, or
+   * unknown to Walmart.com (skipped for a week).
+   * @returns {Promise<{ admit: Set<string>, lookedUp: number }>}
+   */
+  async soldInStores(items, run, config, day) {
+    const keep = this.keepProduct(config);
+    const products = items.filter((i) => isShelfListing(i) && isWalmartSeller(i)).map(this.toProduct).filter(keep);
+    const listed = this.tiers.listedIn(run, 3, products.map((p) => p.id));
+    const fresh = products.map((p) => p.id).filter((id) => !listed.has(id));
+    const known = this.db.items(this.retailer, fresh);
+    const weekAgo = new Date(Date.parse(`${day}T12:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10);
+    const unknownOnline = (k) => k?.online_lookup_date >= weekAgo && !k.online_signature;
+    const toLookUp = fresh.filter((id) => known.get(id)?.online_only == null && !unknownOnline(known.get(id)));
+    const online = toLookUp.length ? await this.source.onlinePrices(toLookUp) : new Map();
+    for (const id of toLookUp) this.db.saveOnlineLookup(this.retailer, id, online.get(id), day);
+    const inStores = (id) => known.get(id)?.online_only === 0 || (online.has(id) && !online.get(id).onlineOnly);
+    return { admit: new Set(fresh.filter(inStores)), lookedUp: Math.ceil(toLookUp.length / BATCH) };
   },
 
   /**

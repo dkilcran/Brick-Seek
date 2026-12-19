@@ -373,14 +373,15 @@ const feedOver = (listings, size = 2) => (q) => {
   return { items: page, nextPage: after.length > size ? `/v1/paginated/items?category=4171&soldByWmt=true&lastDoc=${page.at(-1).itemId}` : null };
 };
 
-test('each night re-reads the last weeks of listings: ones priced since join tier 3, and the frontier moves', async () => {
-  const day = makeDay({ start: '2026-11-03T10:30:00Z', catalog: CATALOG, config: { nightlyNewItems: true, newItemsWeeks: 8 } }); // Tuesday
+test('each night re-reads the last weeks of listings: ones priced since and sold in stores join tier 3, and the frontier moves', async () => {
+  const day = makeDay({ start: '2026-11-03T10:30:00Z', catalog: CATALOG, config: { nightlyNewItems: true, newItemsWeeks: 8, newItemsDepartments: ['Toys'] } }); // Tuesday
   day.tiers.insertItem.run('walmart', 3, 'old', '205', 'Toys', null);
   day.tiers.markBuilt(3, 'old');
   day.db.setMeta('newItems:from:walmart:Toys', '21600000000'); // the old per-department cursor places the first window
   const listings = [
     { itemId: 21100000000, name: 'Older than the window', salePrice: 3 },
     { itemId: 21300000000, name: 'Priced weeks ago, never found', salePrice: 9 },
+    { itemId: 21350000000, name: 'Walmart.com only', salePrice: 12 },
     { itemId: 21400000000, name: 'Not priced yet' },
     { itemId: 21650000000, name: 'New lamp', salePrice: 20 },
     { itemId: 21700000000, name: 'New, not priced yet' },
@@ -391,26 +392,40 @@ test('each night re-reads the last weeks of listings: ones priced since join tie
     { itemId: 190052277878, name: 'Bedding with a 12-digit id', salePrice: 125.8 },
   ];
   const requests = withFeeds(day, feedOver(listings));
+  // The feeds don't say what's sold in stores; Walmart.com's lookup does.
+  const onlinePrices = day.source.onlinePrices.bind(day.source);
+  day.source.onlinePrices = async (ids) => {
+    const out = await onlinePrices(ids);
+    if (out.has('21350000000')) out.set('21350000000', { ...out.get('21350000000'), onlineOnly: true });
+    return out;
+  };
+  day.source.taxonomy = async () => [{ name: 'Toys', id: '4171', children: [] }, { name: 'Home', id: '4044', children: [] }];
+  day.config.departments = ['Toys', 'Home'];
   await day.runUntilIdle();
   day.setClock('2026-11-03T11:00:00Z');
   await day.runUntilIdle();
   const ids = day.tiers.itemIds(3);
   for (const id of ['21300000000', '21650000000']) assert.ok(ids.includes(id), id);
-  for (const id of ['21100000000', '21400000000', '21700000000', '40000000001']) assert.ok(!ids.includes(id), `${id} left out`);
+  for (const id of ['21100000000', '21350000000', '21400000000', '21700000000', '40000000001']) assert.ok(!ids.includes(id), `${id} left out`);
+  assert.deepEqual([...new Set(requests.map((q) => q.category))], ['4171'], 'only the newItemsDepartments');
+  assert.ok(day.source.onlineLookups.some((l) => l.includes('21350000000')), 'unknown listings are looked up first');
   assert.equal(requests[0].lastDoc, String(21600000000 - 8 * 50e6), 'the window: 8 weeks of ids before the frontier');
   assert.deepEqual(day.db.getMeta('newItems:frontiers:walmart'), [{ day: '2026-11-03', id: 21650000000 }], 'the old laptop isn\'t the frontier');
   const { newItems } = day.checker.status();
   assert.equal(newItems.added, 2);
+  assert.equal(newItems.notInStores, 1);
   assert.ok(day.lookups.some((l) => l.ids.includes('21650000000')), 'new listings get tier 3 store checks');
 
   // The next night: what Walmart priced since joins, though it's behind the frontier.
-  listings[2].salePrice = 4;
-  listings[4].salePrice = 6;
+  listings[3].salePrice = 4;
+  listings[5].salePrice = 6;
+  const lookupsBefore = day.source.onlineLookups.length;
   day.setClock('2026-11-04T10:30:00Z');
   await day.runUntilIdle();
   day.setClock('2026-11-04T11:00:00Z');
   await day.runUntilIdle();
   for (const id of ['21400000000', '21700000000']) assert.ok(day.tiers.itemIds(3).includes(id), id);
+  assert.ok(!day.source.onlineLookups.slice(lookupsBefore).some((l) => l.includes('21350000000')), 'a known online-only listing isn\'t looked up again');
   assert.equal(day.db.getMeta('newItems:frontiers:walmart').at(-1).id, 21700000000);
 });
 
