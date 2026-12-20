@@ -143,7 +143,7 @@
     ]
   },
   "nightlyNewItems": true,
-  "newItemsDepartments": ["Food", "Toys"],
+  "newItemsDepartments": ["Food", "Toys", "Electronics", "Seasonal"],
   "newItemsWeeks": 8,
   "markdownPercent": 10,
   "restartChecks": "2026-10-30 20:10"

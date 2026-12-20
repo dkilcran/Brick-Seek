@@ -39,11 +39,14 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
     Walmart.com-only items and don't say which (no `offerType`), and 157 of
     652 calls an hour were 429s. The run was stopped and its additions no
     store has a price for withdrawn (`newItems.withdrawn`). **Back on Dec 19
-    for Food and Toys only** (`newItemsDepartments`), checking each unknown
+    for Food and Toys (Electronics and Seasonal from Dec 21;
+    `newItemsDepartments`), checking each unknown
     candidate with `/items` (offerType) before adding it: a Dec 18 sample had
     Food's recent listings all sold in stores, Home's and Auto's all online
-    only. Watch `newItems`: `added`, `notInStores`, `lookups`, and how long
-    it takes. Decide on the other departments after the Dec 21 rebuild.
+    only. First run Dec 19: 26 pages, 111 lookups, 765 added, 1,230 online
+    only, 5 minutes. Watch `newItems`: `added`, `notInStores`, `lookups`,
+    and how long it takes. Decide on the other departments after the Dec 21
+    rebuild.
   - The rebuild's searches: departments within their category, split into
     subcategories past 1,000 results, then price bands, then brands; later
     pages only end a search when they find nothing new. Expect many more
