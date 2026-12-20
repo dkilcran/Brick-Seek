@@ -156,4 +156,13 @@
   of 55 (all also in stores). Since Dec 19 nightly new listings look each
   unknown candidate up (`/items`, 20 per call) and add only store items,
   for `newItemsDepartments` (Food, Toys).
+- **`availableOnline: false` is mostly "sold out online", not "store
+  only"** (Dec 20: 100 cards then badged "Store only": 89 `ONLINE_AND_STORE`
+  with online stock "Not available", 9 `STORE_ONLY`, e.g. bakery donuts).
+  Walmart.com still lists a price for them, so a Clearance list item can show
+  an online price nobody can buy (Beautyrest chair, $71.01 "clearance",
+  "Not available" online and at all 4 daily stores). Since Dec 20 the online
+  lookup's `offerType` is saved (`store_items.online_offer_type`); an online
+  deal shows only when the item is buyable online; badges: "Store only"
+  (`STORE_ONLY`), "Sold out online" (sold online too, unavailable now).
 - `msrp` of 9999 is a placeholder, not a list price.

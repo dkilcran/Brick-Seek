@@ -197,6 +197,8 @@ export class WalmartLiveSource {
       inStockOnline: inStock(item.stock),
       // Walmart sells it online only (not carried in stores).
       onlineOnly: item.offerType === 'ONLINE_ONLY',
+      // ONLINE_ONLY, ONLINE_AND_STORE or STORE_ONLY (sold in stores only, e.g. bakery items).
+      offerType: item.offerType ?? null,
     };
   }
 
@@ -398,7 +400,7 @@ export class WalmartLiveSource {
         const p = this.toProduct(item);
         out.set(p.id, {
           price: p.price, wasPrice: wasPriceOf(item), seller: p.seller.name, isWalmart: p.seller.isRetailer,
-          onlineOnly: p.onlineOnly, availableOnline: item.availableOnline === true, signature: offerSignature(item),
+          onlineOnly: p.onlineOnly, offerType: p.offerType, availableOnline: item.availableOnline === true, signature: offerSignature(item),
         });
       }
     }

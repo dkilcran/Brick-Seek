@@ -6,7 +6,9 @@
 //   product: { retailer, id, name, imageUrl, category, url },
 //   online: { price, wasPrice, kind, label, percentOff, dollarsOff } | null,
 //   store:  { price, refPrice, kind, label, store, storesWithDeal, seenOn, percentOff, dollarsOff } | null,
-//   soldOnline: boolean, soldInStores: boolean,
+//   soldOnline: boolean,     // false: sold in stores only
+//   soldOutOnline: boolean,  // sold online too, but not available there now
+//   soldInStores: boolean,
 //   dropPercent: number,  // online price drop since the last recorded price, in percent
 //   atLowest: boolean,    // online price is the lowest recorded
 // }

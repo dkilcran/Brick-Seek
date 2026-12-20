@@ -207,6 +207,7 @@ function allDealCard(c) {
     c.atLowest ? '<span class="badge signal">Lowest price ever</span>' : '',
     !c.soldInStores ? '<span class="badge signal">Online only</span>' : '',
     !c.soldOnline ? '<span class="badge instore">Store only</span>' : '',
+    c.soldOutOnline ? '<span class="badge signal">Sold out online</span>' : '',
   ].filter(Boolean);
   return `<a class="card product-card" href="${itemHref(c.product)}">
     ${thumb(c.product)}
@@ -391,7 +392,8 @@ async function itemView(retailerId, id, query) {
         </div>
         <div class="price-row">
           <span class="price">${money(product.price)}</span><span class="muted">${product.storeOffers?.length ? 'at nearby stores' : 'online'}</span>
-          ${product.inStockOnline === false ? '<span class="badge instore">In-store only</span>' : ''}
+          ${product.offerType === 'STORE_ONLY' ? '<span class="badge instore">Store only</span>'
+            : product.inStockOnline === false && !product.onlineOnly ? '<span class="badge signal">Sold out online</span>' : ''}
           ${product.onlineOnly ? '<span class="badge signal">Online only: not sold in stores</span>' : ''}
           ${off ? `<span class="was">${money(product.msrp)}</span><span class="badge off">${off}% off${product.storeOffers?.length ? '' : ' MSRP'}</span>` : ''}
         </div>

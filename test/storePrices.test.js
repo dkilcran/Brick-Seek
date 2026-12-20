@@ -147,12 +147,14 @@ test('the online lookup: Walmart.com\'s price and was-price, or none for a marke
   db.recordStorePrices('walmart', '573', [{ itemId: 'a', price: 3, clearance: true, seller: 'Walmart.com' }], '2026-11-04');
   db.refreshMarkdowns('walmart', { now: Date.parse('2026-11-04T12:00:00Z') });
   assert.deepEqual(db.itemsNeedingOnlinePrice('walmart', '2026-11-04', ['b', 'a']), ['a', 'b']);
-  db.saveOnlineLookup('walmart', 'a', { isWalmart: true, price: 4, wasPrice: 9, onlineOnly: false, availableOnline: true }, '2026-11-04');
+  db.saveOnlineLookup('walmart', 'a', { isWalmart: true, price: 4, wasPrice: 9, onlineOnly: false, offerType: 'ONLINE_AND_STORE', availableOnline: true }, '2026-11-04');
   db.saveOnlineLookup('walmart', 'b', { isWalmart: false, price: 2 }, '2026-11-04');
   assert.deepEqual(db.itemsNeedingOnlinePrice('walmart', '2026-11-04', ['b', 'a']), []);
   assert.deepEqual(db.itemsNeedingOnlinePrice('walmart', '2026-11-05', ['b']), ['a', 'b'], 'again the next day');
   const a = db.item('walmart', 'a');
-  assert.deepEqual([a.online_price, a.online_was, a.online_only, a.online_available], [4, 9, 0, 1]);
+  assert.deepEqual([a.online_price, a.online_was, a.online_only, a.online_available, a.online_offer_type], [4, 9, 0, 1, 'ONLINE_AND_STORE']);
+  db.saveOnlineLookup('walmart', 'a', undefined, '2026-11-05'); // Walmart.com had no answer that day
+  assert.equal(db.item('walmart', 'a').online_offer_type, 'ONLINE_AND_STORE', 'the type is kept');
   assert.equal(db.item('walmart', 'b').online_price, null);
 });
 

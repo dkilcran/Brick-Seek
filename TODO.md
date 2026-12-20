@@ -65,6 +65,11 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
     stores (were 7). Walmart has no store in Pleasant Hill (64080).
   - Watch the database (305 MB, 177 free on Dec 14): a bigger tier 3 list
     means more store prices (prune keeps 14 days, 7 above 700 MB).
+- **Online deals you can't buy, fixed Dec 20:** an online deal line now needs
+  Walmart.com to sell the item online now; "Store only" only for Walmart's
+  `STORE_ONLY` items, "Sold out online" for the rest (89 of 100 sampled).
+  Types fill in with the daily online lookups (Dec 21 on); until then an
+  unknown type with no online availability shows "Sold out online".
 - **Unconfirmed store answers:** store answers identical to the same day's
   online lookup are saved `confirmed = 0` ("not confirmed in store"); "Check
   store" on one such row asks SerpApi about pickup (150 a month). A store

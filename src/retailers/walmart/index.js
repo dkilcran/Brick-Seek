@@ -29,6 +29,19 @@ const stockStatus = (inStock) => (inStock === true || inStock === 1 ? STOCK_STAT
 /** Settings key of a month's SerpApi pickup checks. */
 const pickupKey = (now) => `serpapi:used:${localDay(now).slice(0, 7)}`;
 
+/**
+ * How Walmart.com sells an item, from its last online lookup (a store_items
+ * row): storeOnly (sold in stores only), soldOutOnline (sold online too, but
+ * not available there now; Dec 20: 89 of 100 items once shown "Store only"),
+ * buyableOnline (neither: an online deal can be bought). An unknown type with
+ * no availability counts as sold out online, the common case.
+ */
+function onlineStatus(info) {
+  const storeOnly = info?.online_offer_type === 'STORE_ONLY';
+  const unavailable = info?.online_available === 0;
+  return { storeOnly, soldOutOnline: unavailable && !storeOnly, buyableOnline: !storeOnly && !unavailable };
+}
+
 export class WalmartAdapter extends RetailerAdapter {
   /**
    * Live mode also takes the saved store data, the tier lists and a settings
@@ -517,6 +530,9 @@ export class WalmartAdapter extends RetailerAdapter {
       const looked = Boolean(info?.online_lookup_date);
       const price = looked ? info.online_price : (info?.online_price ?? listed?.price ?? null);
       if (!(price > 0)) continue; // a marketplace seller's offer online
+      // Walmart.com lists a price it doesn't sell at now (sold out online, or store only):
+      // not an online deal (a store deal, if any, shows on its own line).
+      if (looked && !onlineStatus(info).buyableOnline) continue;
       const name = listed?.name ?? info?.title;
       const category = listed?.category ?? info?.department ?? null;
       if (!name || !keep(category)) continue;
@@ -532,7 +548,9 @@ export class WalmartAdapter extends RetailerAdapter {
     for (const [id, card] of cards) {
       const info = infos.get(id);
       const onlineOnly = info?.online_only === 1;
-      card.soldOnline = onlineOnly || info?.online_available !== 0;
+      const { storeOnly, soldOutOnline } = onlineStatus(info);
+      card.soldOnline = !storeOnly;
+      card.soldOutOnline = soldOutOnline;
       card.soldInStores = !onlineOnly || Boolean(card.store);
     }
     const out = [...cards.values()];
@@ -567,6 +585,7 @@ export class WalmartAdapter extends RetailerAdapter {
     const kind = this.tierStore?.offerOf(itemId);
     const info = kind && this.storeData?.item(this.id, itemId);
     if (!(info?.online_price > 0)) return null;
+    if (!onlineStatus(info).buyableOnline) return null; // sold out online, or store only
     if (kind !== 'clearance' && !(info.online_was > info.online_price)) return null;
     return {
       price: info.online_price, wasPrice: info.online_was, kind, label: DEAL_LABELS[kind], onlineOnly: info.online_only === 1,

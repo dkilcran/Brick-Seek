@@ -93,11 +93,20 @@ test('Walmart builds cards from the online lookups and store deals', async () =>
   db.refreshMarkdowns('walmart'); // new store deals: the cards are rebuilt
   let shelf = (await adapter.allDealCards()).find((c) => c.product.id === 'shelf');
   assert.equal(shelf.soldOnline, true);
-  db.saveOnlineLookup('walmart', 'shelf', { isWalmart: true, price: 5, onlineOnly: false, availableOnline: false }, day);
+  db.saveOnlineLookup('walmart', 'shelf', { isWalmart: true, price: 5, onlineOnly: false, offerType: 'STORE_ONLY', availableOnline: false }, day);
   assert.equal((await adapter.allDealCards()).find((c) => c.product.id === 'shelf').soldOnline, true, 'online changes wait up to 5 minutes');
   adapter.cardCache.clear();
   shelf = (await adapter.allDealCards()).find((c) => c.product.id === 'shelf');
-  assert.equal(shelf.soldOnline, false, 'the lookup says it is not sold online');
+  assert.deepEqual([shelf.soldOnline, shelf.soldOutOnline], [false, false], 'Walmart sells it in stores only');
+  // Sold online and in stores, but sold out online: its online deal can't be bought, so it isn't shown.
+  db.saveOnlineLookup('walmart', 'rb', { isWalmart: true, price: 20, wasPrice: 25, onlineOnly: false, offerType: 'ONLINE_AND_STORE', availableOnline: false }, day);
+  adapter.cardCache.clear();
+  const soldOut = (await adapter.allDealCards()).find((c) => c.product.id === 'rb');
+  assert.deepEqual([soldOut.online, soldOut.store.label, soldOut.soldOnline, soldOut.soldOutOnline], [null, 'Rollback', true, true]);
+  assert.equal(adapter.onlineDeal('rb'), null);
+  db.saveOnlineLookup('walmart', 'clr', { isWalmart: true, price: 8, wasPrice: 12, onlineOnly: true, offerType: 'ONLINE_ONLY', availableOnline: false }, day);
+  adapter.cardCache.clear();
+  assert.equal((await adapter.allDealCards()).some((c) => c.product.id === 'clr'), false, 'sold out online with no store deal: no card');
 
   // Card sets are kept per ZIP.
   const source = { stores: async () => [{ retailer: 'walmart', id: '573', name: 'Lee' }] };

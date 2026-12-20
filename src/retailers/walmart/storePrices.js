@@ -65,7 +65,8 @@ export class StorePrices {
         online_date TEXT,           -- when online_price was seen (search, feed or lookup)
         online_was REAL,            -- Walmart.com's was-price (online lookup)
         online_only INTEGER,        -- 1: Walmart sells it online only
-        online_available INTEGER,   -- 1/0: available on Walmart.com (online lookup)
+        online_available INTEGER,   -- 1/0: available on Walmart.com now (online lookup; 0: sold out online, or sold in stores only)
+        online_offer_type TEXT,     -- ONLINE_ONLY | ONLINE_AND_STORE | STORE_ONLY (online lookup)
         online_lookup_date TEXT,    -- day of the last online lookup
         online_signature TEXT,      -- that lookup's answer (see liveSource offerSignature)
         PRIMARY KEY (retailer, item_id)
@@ -98,7 +99,7 @@ export class StorePrices {
     for (const [table, column, type] of [['store_prices', 'rollback', 'INTEGER'], ['store_latest', 'rollback', 'INTEGER'],
       ['store_prices', 'confirmed', 'INTEGER'], ['store_latest', 'confirmed', 'INTEGER'], ['store_markdowns', 'confirmed', 'INTEGER'],
       ['store_items', 'online_signature', 'TEXT'], ['store_latest', 'verified_on', 'TEXT'], ['store_latest', 'verified_pickup', 'INTEGER'],
-      ['store_latest', 'verified_aisle', 'TEXT']]) {
+      ['store_latest', 'verified_aisle', 'TEXT'], ['store_items', 'online_offer_type', 'TEXT']]) {
       if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     }
     this.moveRefusals();
@@ -131,12 +132,12 @@ export class StorePrices {
     this.setOnline = db.prepare(`INSERT INTO store_items (retailer, item_id, online_price, online_date) VALUES (?, ?, ?, ?)
       ON CONFLICT (retailer, item_id) DO UPDATE SET online_price = excluded.online_price, online_date = excluded.online_date`);
     this.setOnlineLookup = db.prepare(`INSERT INTO store_items
-      (retailer, item_id, online_price, online_date, online_was, online_only, online_available, online_lookup_date, online_signature)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (retailer, item_id, online_price, online_date, online_was, online_only, online_available, online_lookup_date, online_signature, online_offer_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (retailer, item_id) DO UPDATE SET online_price = excluded.online_price, online_date = excluded.online_date,
         online_was = excluded.online_was, online_only = COALESCE(excluded.online_only, store_items.online_only),
         online_available = excluded.online_available, online_lookup_date = excluded.online_lookup_date,
-        online_signature = excluded.online_signature`);
+        online_signature = excluded.online_signature, online_offer_type = COALESCE(excluded.online_offer_type, store_items.online_offer_type)`);
     this.getItem = db.prepare('SELECT * FROM store_items WHERE retailer = ? AND item_id = ?');
   }
 
@@ -199,13 +200,13 @@ export class StorePrices {
    * Save the online lookup of an item: Walmart.com's price and was-price when
    * Walmart is the online seller (else no price: a marketplace offer), and
    * whether Walmart sells it online only / has it available online.
-   * @param {{ isWalmart: boolean, price?: number, wasPrice?: number, onlineOnly?: boolean, availableOnline?: boolean }|undefined} o
+   * @param {{ isWalmart: boolean, price?: number, wasPrice?: number, onlineOnly?: boolean, offerType?: string, availableOnline?: boolean }|undefined} o
    */
   saveOnlineLookup(retailer, itemId, o, date) {
     const walmart = o?.isWalmart === true;
     this.setOnlineLookup.run(retailer, String(itemId), walmart && o.price > 0 ? o.price : null, date,
       walmart && o.wasPrice > o.price ? o.wasPrice : null,
-      o ? (o.onlineOnly ? 1 : 0) : null, walmart ? (o.availableOnline ? 1 : 0) : null, date, o?.signature ?? null);
+      o ? (o.onlineOnly ? 1 : 0) : null, walmart ? (o.availableOnline ? 1 : 0) : null, date, o?.signature ?? null, o?.offerType ?? null);
     this.onlineVersion += 1;
   }
 
