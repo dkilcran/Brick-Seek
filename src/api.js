@@ -263,9 +263,16 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
 
     // A random sample of the tier 3 list (n, default 40, at most 200), to test what Walmart's search
     // finds; kept=1: only items the last build kept from the one before (its searches didn't find them).
+    // ids=a,b,c (up to 200): which of those items are on the current tier 3 list.
     ['GET', '/api/:retailer/debug/tier3', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
       if (!adapter.tierStore) throw new HttpError(501, 'Live mode only');
+      const ids = (query.get('ids') ?? '').split(',').filter((id) => /^\d{1,15}$/.test(id)).slice(0, 200);
+      if (ids.length) {
+        const run = adapter.tierStore.builtRun(3);
+        const listed = run ? adapter.tierStore.listedIn(run, 3, ids) : new Set();
+        return { run, listed: ids.filter((id) => listed.has(id)), notListed: ids.filter((id) => !listed.has(id)) };
+      }
       return { items: adapter.tierStore.sample(clampInt(query.get('n'), 40, 1, 200), { kept: query.get('kept') === '1' }) };
     }],
 
