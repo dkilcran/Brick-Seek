@@ -14,6 +14,9 @@ const FILTER = /^[a-z_]+:.+$/; // e.g. "special_offers:Clearance"
  * Walmart categories that are shop pages (brand shops, deals, gift guides,
  * "@ Manual Shelves") rather than product categories: categories.txt starts
  * them out left out, and the searches skip ones deeper than the file lists.
+ * A left-out shop page is only not searched: Walmart files some items under
+ * one (Dec 21: Sarah's Bakeshop melting wafers under Food's "Shop All
+ * Candy", sold in stores), and those are kept.
  */
 export const SHOP_PAGES = /^shop |shop by|featured|endeca|sweepstakes|ideas|lookbook|inspiration|manual|values|personalized|gifts? (ideas|guide|for)|(^| )gifts$|gift cards|deals|new arrivals|trending|savings|clearance|rollback/i;
 
@@ -22,9 +25,11 @@ export const SHOP_PAGES = /^shop |shop by|featured|endeca|sweepstakes|ideas|look
  * under its parent (for reading only: Walmart's ids say where a category sits,
  * e.g. 4044_90548 is under 4044). A "#" before the name leaves the category
  * and everything under it out. Lines without an [id] are notes.
- * @returns {{ nodes: { id, name, commented, included }[], departments: string[], leftOut: string[], errors: string[] }}
+ * @returns {{ nodes: { id, name, commented, included }[], departments: string[], leftOut: string[], leftOutItems: string[], errors: string[] }}
  *   departments: the included top-level names, in file order; leftOut: the ids
- *   of left-out categories inside included departments (their own top-most ones)
+ *   of left-out categories inside included departments (their own top-most
+ *   ones), not searched; leftOutItems: those that aren't shop pages, whose
+ *   items are left out too
  */
 export function parseCategoryTree(text) {
   const nodes = [];
@@ -47,10 +52,12 @@ export function parseCategoryTree(text) {
     node.parentIncluded = !parent || parent.included; // a parent missing from the file doesn't leave a category out
     node.included = !node.commented && node.parentIncluded;
   }
+  const leftOut = nodes.filter((n) => n.id.includes('_') && n.commented && n.parentIncluded && byId.get(n.id.split('_')[0])?.included);
   return {
     nodes,
     departments: nodes.filter((n) => !n.id.includes('_') && n.included).map((n) => n.name),
-    leftOut: nodes.filter((n) => n.id.includes('_') && n.commented && n.parentIncluded && byId.get(n.id.split('_')[0])?.included).map((n) => n.id),
+    leftOut: leftOut.map((n) => n.id),
+    leftOutItems: leftOut.filter((n) => !SHOP_PAGES.test(n.name)).map((n) => n.id),
     errors,
   };
 }
@@ -106,11 +113,12 @@ function readScanConfig(path) {
   const categoriesPath = join(dirname(path), 'categories.txt');
   let departments = [...new Set(strings(raw.departments))];
   let leftOutCategories = [];
+  let leftOutItemCategories = [];
   let listedCategories = [];
   if (existsSync(categoriesPath)) {
     const tree = parseCategoryTree(readFileSync(categoriesPath, 'utf8'));
     errors.push(...tree.errors);
-    ({ departments, leftOut: leftOutCategories } = tree);
+    ({ departments, leftOut: leftOutCategories, leftOutItems: leftOutItemCategories } = tree);
     listedCategories = tree.nodes.map((n) => n.id);
     if (!departments.length) errors.push('categories.txt needs at least one department without "#"');
   } else if (!departments.length) errors.push('"departments" needs at least one department (or add config/categories.txt)');
@@ -154,9 +162,11 @@ function readScanConfig(path) {
       dailyStores,
       rotatingStoresPerDay: Number.isInteger(rotatingStoresPerDay) && rotatingStoresPerDay >= 0 ? rotatingStoresPerDay : 1,
       departments,
-      // Walmart category ids left out inside those departments (categories.txt "#" lines),
-      // and every id the file lists (deeper categories follow their parent).
+      // Walmart category ids left out inside those departments (categories.txt "#" lines:
+      // not searched), those whose items are left out too (all but shop pages), and
+      // every id the file lists (deeper categories follow their parent).
       leftOutCategories,
+      leftOutItemCategories,
       listedCategories,
       // Search words per department (Walmart's search needs text); default: the department name.
       departmentQueries: raw.departmentQueries && typeof raw.departmentQueries === 'object' ? raw.departmentQueries : {},

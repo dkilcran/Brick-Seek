@@ -56,6 +56,7 @@ test('categories.txt next to the settings: departments and left-out categories, 
     '  # Bedding [4044_539103]',
     '    Sheets [4044_539103_1]', // under a left-out category: left out too
     '#   Bath [4044_539095]', // "#" at the start of the line works too
+    '  # Shop All Candles [4044_7]', // a shop page: not searched, its items kept
     '# Books [3920]',
     '  Kids [3920_1]',
     'Toys [4171]',
@@ -63,8 +64,9 @@ test('categories.txt next to the settings: departments and left-out categories, 
   const { config, errors } = loadScanConfig(path);
   assert.deepEqual(errors, []);
   assert.deepEqual(config.departments, ['Home', 'Toys']);
-  assert.deepEqual(config.leftOutCategories, ['4044_539103', '4044_539095']);
-  assert.equal(config.listedCategories.length, 8);
+  assert.deepEqual(config.leftOutCategories, ['4044_539103', '4044_539095', '4044_7']);
+  assert.deepEqual(config.leftOutItemCategories, ['4044_539103', '4044_539095']);
+  assert.equal(config.listedCategories.length, 9);
   const leftOut = new Set(config.leftOutCategories);
   assert.equal(inLeftOutCategory('4044_539103_1_9', leftOut), true);
   assert.equal(inLeftOutCategory('4044_90548_4047', leftOut), false);

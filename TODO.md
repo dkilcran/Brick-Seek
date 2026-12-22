@@ -1,9 +1,47 @@
 # To do
 
-## Handoff (updated Dec 16, 2026): read this first in a new session
+## Handoff (updated Dec 21, 2026): read this first in a new session
 
 Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
-(schedule, settings, deal-label rules) and the code. State on Dec 14:
+(schedule, settings, deal-label rules) and the code.
+
+**Dec 21 check-in (8:15pm), the first rebuild with the Dec 16 search redesign:**
+
+- **The rebuild got stuck** at 14,288 searches: Walmart answers a search with
+  an SQL word in it ("update", "insert", "delete", brand:RiceSelect) with 403
+  "incorrect query string", and only 400s were skipped, so it retried the
+  RiceSelect brand search every minute for hours and no tier 3 lookups ran
+  Dec 21. Fixed that evening (`refusedSearch` in tierLists.js). It had found
+  58,117 items (Dec 14: 47,478 by search) with 12,954 searches still queued,
+  so it continues Dec 22 morning after the checks and new listings; tier 3
+  lookups wait for it. The redesign costs ~4x the searches (~27,000 vs
+  6,165) for ~25% more found so far: see where with
+  `/api/walmart/debug/tier3?queue=1` (first pages by price band, brand,
+  sort; later pages; departments) and consider trimming brand/sorted passes.
+- **Shop pages dropped items, fixed Dec 21:** a "#" in categories.txt also
+  dropped every item Walmart files under that category, and all 108 "#" lines
+  are shop pages that start out left out, so items filed under e.g. Food's
+  "Shop All Candy", "Shop All Pantry", "Shop All Frozen" were never listed
+  (Sarah's Bakeshop melting wafers 21784669773, sold in stores). Now a "#" on
+  a shop page only stops its search (`leftOutItemCategories`: "#" lines that
+  aren't shop pages; none today).
+- **Nightly new listings Dec 21:** 11 departments, 75 pages, 20 lookups, 0
+  added, 3,217 not sold in stores (mostly known from Dec 20's 224 lookups),
+  1,729 already listed, 8,686 unpriced, 10 minutes. 0 added is plausible:
+  the frontier didn't move, and Walmart.com knew 1 of the 20 newest Food
+  listings (unknown ones are retried after a week). Watch Dec 22 (shop-page
+  items now pass).
+- **Badges:** donuts 125556288 shows "Store only" (soldOnline false). Near
+  64081: 3,186 cards, 100 "Store only", 590 "Sold out online", none both,
+  no online line on either.
+- **Health:** checks done 7:47am (8 stores), 0 rate-limited, 53,363 on the
+  list, refused per store 573: 156, 4590: 122 (none at 96), DB 305 MB / 153
+  free.
+- **12-item coverage test** (Home and Sports recent store listings left out
+  of new listings): waits for the rebuild; `/debug/tier3?ids=...&building=1`
+  checks the rebuild in progress.
+
+State on Dec 14:
 
 - **Daily cycle:** on time (Dec 14: lists done 4:39am, checks 7:35am), no
   errors, nothing rate-limited (~1,800 Walmart calls an hour); the day runs

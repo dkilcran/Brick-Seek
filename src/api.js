@@ -267,9 +267,12 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
     ['GET', '/api/:retailer/debug/tier3', async ({ params, query }) => {
       const adapter = requireRetailer(registry, params.retailer);
       if (!adapter.tierStore) throw new HttpError(501, 'Live mode only');
+      // building=1: the rebuild under way instead of the current list; queue=1: its queued searches.
+      const building = adapter.tierStore.store.getMeta(`tier3:building:${adapter.tierStore.retailer}`);
+      if (query.get('queue') === '1') return { run: building, ...(building ? adapter.tierStore.queueSummary(building) : {}) };
       const ids = (query.get('ids') ?? '').split(',').filter((id) => /^\d{1,15}$/.test(id)).slice(0, 200);
       if (ids.length) {
-        const run = adapter.tierStore.builtRun(3);
+        const run = query.get('building') === '1' ? building : adapter.tierStore.builtRun(3);
         const listed = run ? adapter.tierStore.listedIn(run, 3, ids) : new Set();
         return { run, listed: ids.filter((id) => listed.has(id)), notListed: ids.filter((id) => !listed.has(id)) };
       }

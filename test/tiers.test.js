@@ -68,6 +68,32 @@ test('a small search just pages through, and a refused page is skipped', async (
   assert.equal(tiers.queueSize('r'), 0);
 });
 
+test('a search Walmart refuses for its words (403 "incorrect query string") is skipped; other errors are thrown', async () => {
+  const { tiers } = newStores();
+  const refusing = (message) => ({ searchPage: async () => Promise.reject(new Error(message)) });
+  tiers.startRun('r', { tiers: [{ tier: 1, filterSets: [['special_offers:Clearance']] }], departments: ['Toys'], queriesFor: () => ['toys'], baseFilters: [] });
+  const job = tiers.nextJob('r');
+  await assert.rejects(tiers.runJob('r', job, refusing('Walmart API 403: forbidden')), /403/, 'a plain 403 (e.g. the key) stops the cycle');
+  await assert.rejects(tiers.runJob('r', job, refusing('Walmart API 500: oops')), /500/);
+  assert.equal(tiers.queueSize('r'), 1, 'kept to retry');
+  const skipped = await tiers.runJob('r', job, refusing('Walmart API 403: {"details":{"Description":"Request rejected due to incorrect query string = brand:RiceSelect"}}'));
+  assert.match(skipped.skipped, /incorrect query string/);
+  assert.equal(tiers.queueSize('r'), 0);
+});
+
+test('queueSummary: queued first pages by how they narrow, later pages, and departments', () => {
+  const { tiers } = newStores();
+  const job = { tier: 3, department: 'Food', query: 'food', filters: [], start: 1, category: '976759' };
+  tiers.enqueue('r', job);
+  tiers.enqueue('r', { ...job, lo: 3, hi: 4 });
+  tiers.enqueue('r', { ...job, lo: 3, hi: 4, filters: ['brand:Great Value'] });
+  tiers.enqueue('r', { ...job, lo: 3, hi: 4, sort: 'ascending' });
+  tiers.enqueue('r', { ...job, department: 'Toys', start: 26 });
+  assert.deepEqual(tiers.queueSummary('r'), {
+    queued: 5, laterPages: 1, firstPages: { plain: 1, priceBand: 1, brand: 1, sorted: 1 }, byDepartment: { Food: 4, Toys: 1 },
+  });
+});
+
 /** A whole Monday: lists, the four check segments, the first tier 3 build, slices until 8pm. */
 function makeDay({ start, catalog, config: extra = {} }) {
   const { db, tiers } = newStores();
@@ -569,15 +595,18 @@ test('tier 3: a first page with nothing new still gets its later pages; a later 
 test('the settings\' left-out categories: items in them aren\'t kept, and they and unlisted shop pages aren\'t searched', () => {
   const { db, tiers } = newStores();
   const checker = new StoreChecker({ source: {}, db, tiers, loadConfig: () => ({}) });
-  const config = { departments: ['Home'], leftOutCategories: ['4044_2'], listedCategories: ['4044', '4044_1', '4044_2', '4044_3'] };
+  // 4044_4 is a left-out shop page: not searched, but items filed under it are kept.
+  const config = { departments: ['Home'], leftOutCategories: ['4044_2', '4044_4'], leftOutItemCategories: ['4044_2'], listedCategories: ['4044', '4044_1', '4044_2', '4044_3', '4044_4'] };
   const keep = checker.keepProduct(config);
   assert.equal(keep({ id: '1', category: 'Home', categoryNode: '4044_1_5' }), true);
   assert.equal(keep({ id: '2', category: 'Home', categoryNode: '4044_2_5' }), false, 'in a left-out category');
+  assert.equal(keep({ id: '4', category: 'Home', categoryNode: '4044_4' }), true, 'filed under a left-out shop page');
   assert.equal(keep({ id: '3', category: 'Toys', categoryNode: '4171_1' }), false, 'another department');
   const taxonomy = [{ id: '4044', name: 'Home', children: [
     { id: '4044_1', name: 'Bath', children: [{ id: '4044_1_1', name: 'Towels' }, { id: '4044_1_2', name: 'Shop by Brand' }] },
     { id: '4044_2', name: 'Bedding' },
     { id: '4044_3', name: 'Featured Shops' }, // listed in the file and not left out: the owner's choice wins
+    { id: '4044_4', name: 'Shop All Candles' },
   ] }];
   const childrenOf = checker.childrenOf(config, taxonomy);
   assert.deepEqual(childrenOf('4044').map((c) => c.name), ['Bath', 'Featured Shops']);

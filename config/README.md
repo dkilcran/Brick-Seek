@@ -27,7 +27,9 @@ say what's under what (`4044_90548` is under `4044`), so a `#` at the start
 of the line works as well as one before the name. Categories deeper than the
 file follow the one above them, except that shop pages ("Shop by Brand",
 "Featured Shops", deals, gift guides, "@ Manual Shelves") are skipped there.
-Shop pages in the file start out with a `#`; remove it to include one.
+Shop pages in the file start out with a `#`; remove it to search one. A `#`
+on a shop page only stops its search: Walmart files some items under one
+(e.g. Food's "Shop All Candy", "Shop All Pantry"), and those items are kept.
 
 `node scripts/categories.mjs` refreshes the file from Walmart's current tree
 and keeps your choices (`node scripts/categories.mjs 3` adds a third level,

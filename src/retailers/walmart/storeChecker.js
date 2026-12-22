@@ -110,12 +110,12 @@ export class StoreChecker {
 
   /**
    * Search results to keep: items in the settings' departments (or with no
-   * department), not in a category left out in categories.txt, and not
-   * excluded from Walmart's API.
+   * department), not in a category left out in categories.txt (shop pages
+   * aside: see SHOP_PAGES), and not excluded from Walmart's API.
    */
   keepProduct(config) {
     const allowed = new Set(config.departments ?? []);
-    const leftOut = new Set(config.leftOutCategories ?? []);
+    const leftOut = new Set(config.leftOutItemCategories ?? []);
     return (p) => (!allowed.size || !p.category || allowed.has(p.category)) && !inLeftOutCategory(p.categoryNode, leftOut)
       && !this.isRefused(p.id);
   }

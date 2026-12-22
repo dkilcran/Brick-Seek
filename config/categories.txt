@@ -8,7 +8,9 @@
 # It and everything under it are then left out of the searches, the nightly
 # new listings and the store checks (deal pages: whole departments). Remove the
 # "#" to put it back. Lines under a left-out category are left out too, even
-# without their own "#".
+# without their own "#". Shop pages (brand shops, deals, "Shop All ...")
+# start out with a "#": not searched, since their items sit in categories too,
+# but items Walmart files under one are still kept.
 #
 # Shown 2 levels deep; deeper categories follow the category above them.
 # Refresh from Walmart (keeps these choices): node scripts/categories.mjs 2

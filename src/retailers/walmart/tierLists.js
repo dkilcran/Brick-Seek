@@ -43,6 +43,14 @@ export function isShelfListing(item) {
 export const FEED_COUNTS = ['items', 'added', 'otherSeller', 'skipped'];
 export const addCounts = (totals, got, keys = FEED_COUNTS) => Object.fromEntries(keys.map((k) => [k, (totals[k] ?? 0) + (got[k] ?? 0)]));
 
+/**
+ * Whether Walmart refused a search for good: a 400 (bad page or sort), or a
+ * 403 "incorrect query string", its answer to SQL words in a value ("update",
+ * "insert", "delete", brand:RiceSelect). Dec 21: the rebuild retried a
+ * RiceSelect brand search every minute for hours.
+ */
+export const refusedSearch = (err) => /\b400\b/.test(err.message) || /\b403\b.*incorrect query string/i.test(err.message);
+
 /** 'rollback' or 'reduced' from a job's special_offers filter (null for other filters). */
 function offerOf(filters) {
   const f = filters.find((x) => x.startsWith('special_offers:'));
@@ -183,8 +191,8 @@ export class TierStore {
     try {
       result = await source.searchPage({ query: job.query, filters: job.filters, lo: job.lo, hi: job.hi, start: job.start, sort: job.sort, categoryId: job.category ?? null });
     } catch (err) {
-      // A bad page (or Walmart refusing a sort) skips just this job; rate limits are retried by the client.
-      if (!/\b400\b/.test(err.message)) throw err;
+      // A bad page (or Walmart refusing a sort or the words) skips just this job; rate limits are retried by the client.
+      if (!refusedSearch(err)) throw err;
       this.db.prepare('DELETE FROM search_queue WHERE id = ?').run(job.id);
       return { found: 0, total: 0, skipped: err.message.slice(0, 120) };
     }
@@ -249,6 +257,19 @@ export class TierStore {
     }
     // Page through what's reachable: starts 26, 51, ... while under 1,000.
     for (let start = 1 + PAGE; start < CAP && start <= total; start += PAGE) this.enqueue(run, { ...job, start });
+  }
+
+  /** What a run's queued searches are, for diagnostics: first and later pages, and how the first pages are narrowed. */
+  queueSummary(run) {
+    const rows = this.db.prepare('SELECT department, filters, lo, sort, start FROM search_queue WHERE retailer = ? AND run = ?').all(this.retailer, run);
+    const out = { queued: rows.length, laterPages: 0, firstPages: { plain: 0, priceBand: 0, brand: 0, sorted: 0 }, byDepartment: {} };
+    for (const r of rows) {
+      out.byDepartment[r.department] = (out.byDepartment[r.department] ?? 0) + 1;
+      if (r.start > 1) { out.laterPages += 1; continue; }
+      const kind = r.sort ? 'sorted' : r.filters.includes('"brand:') ? 'brand' : r.lo != null ? 'priceBand' : 'plain';
+      out.firstPages[kind] += 1;
+    }
+    return out;
   }
 
   /** The completed build (run name) a tier's current list comes from, or null. */
