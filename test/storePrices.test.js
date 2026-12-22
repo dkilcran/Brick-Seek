@@ -209,15 +209,16 @@ test('Walmart\'s Rollback flag at a store labels it Rollback, with a was-price t
   assert.equal(db.db.prepare("SELECT rollback FROM store_latest WHERE item_id = 'r1'").get().rollback, 0);
 });
 
-test('a database made before the rollback column gets it', async () => {
+test('a database made before the offer type column gets it', async () => {
   const { DatabaseSync } = await import('node:sqlite');
   const raw = new DatabaseSync(':memory:');
-  raw.exec(`CREATE TABLE store_latest (retailer TEXT NOT NULL, store_id TEXT NOT NULL, item_id TEXT NOT NULL, date TEXT NOT NULL,
-    price REAL, was_price REAL, in_stock INTEGER, seller TEXT, clearance INTEGER, prev_price REAL, prev_date TEXT,
-    PRIMARY KEY (retailer, store_id, item_id)) WITHOUT ROWID`);
+  raw.exec(`CREATE TABLE store_items (retailer TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT, image_url TEXT, department TEXT,
+    msrp REAL, online_price REAL, online_date TEXT, online_was REAL, online_only INTEGER, online_available INTEGER, online_lookup_date TEXT,
+    online_signature TEXT, PRIMARY KEY (retailer, item_id)) WITHOUT ROWID`);
   const db = new StorePrices(raw);
-  db.recordStorePrices('walmart', '573', [{ itemId: '1', price: 3, wasPrice: 4, rollback: true, seller: 'Walmart.com' }], '2026-11-19');
-  assert.equal(raw.prepare('SELECT rollback FROM store_latest').get().rollback, 1);
+  db.saveOnlineLookup('walmart', '1', { isWalmart: true, price: 3, offerType: 'STORE_ONLY' }, '2026-12-20');
+  assert.equal(db.item('walmart', '1').online_offer_type, 'STORE_ONLY');
+  new StorePrices(raw); // a second start: nothing to add
 });
 
 test('a store answer identical to the same day\'s online answer is saved as not confirmed', () => {
@@ -274,20 +275,10 @@ test('a summary of refused ids: online, and at stores by store', () => {
   assert.equal(s.sample.find((r) => r.id === '13').title, 'Gift card');
 });
 
-test('refusals saved in store_items columns (Dec 1-7) move to item_refusals; store ones are dropped', () => {
-  const tracker = new PriceTracker();
-  tracker.db.exec(`CREATE TABLE store_items (retailer TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT, image_url TEXT, department TEXT,
-    msrp REAL, online_price REAL, online_date TEXT, online_was REAL, online_only INTEGER, online_available INTEGER, online_lookup_date TEXT,
-    online_signature TEXT, refused_date TEXT, store_refused_date TEXT, PRIMARY KEY (retailer, item_id)) WITHOUT ROWID;
-    CREATE INDEX store_items_refused_date ON store_items (retailer, refused_date) WHERE refused_date IS NOT NULL;
-    CREATE INDEX store_items_store_refused_date ON store_items (retailer, store_refused_date) WHERE store_refused_date IS NOT NULL;
-    INSERT INTO store_items (retailer, item_id, title, refused_date) VALUES ('walmart', '1', 'Card', '2026-12-01');
-    INSERT INTO store_items (retailer, item_id, title, store_refused_date) VALUES ('walmart', '2', 'Bag', '2026-12-02');`);
-  const db = new StorePrices(tracker.db);
-  assert.deepEqual(db.refusedIds('walmart', 'online', { today: '2026-12-08' }), ['1']);
-  assert.deepEqual(db.refusedIds('walmart', 'store', { today: '2026-12-08' }), []);
-  const columns = tracker.db.prepare('PRAGMA table_info(store_items)').all().map((c) => c.name);
-  assert.ok(!columns.includes('refused_date') && !columns.includes('store_refused_date'));
-  assert.equal(db.item('walmart', '2').title, 'Bag', 'the items themselves are kept');
-  new StorePrices(tracker.db); // a second start: nothing left to move
+test('prune forgets refusals past their 30 days', async () => {
+  const db = new StorePrices(new PriceTracker().db);
+  db.markRefused('walmart', '13', '2026-11-20', 'store:573');
+  db.markRefused('walmart', '14', '2026-10-01', 'online');
+  await db.prune(Date.parse('2026-11-25T18:00:00Z'));
+  assert.deepEqual([db.refusedSummary('walmart').online.total, db.refusedSummary('walmart').stores.total], [0, 1]);
 });

@@ -143,6 +143,12 @@ test('live source normalizes affiliate API responses', async () => {
   assert.equal(adapter.features.localClearance, false, 'no saved store data');
 });
 
+test('Walmart\'s stock texts: limited stock is still in stock', () => {
+  const source = liveSource(() => ({}));
+  const inStock = (stock) => source.toProduct({ itemId: 1, name: 'Thing', stock }).inStockOnline;
+  assert.deepEqual(['Available', 'Limited supply', 'Last few items', 'Not available', undefined].map(inStock), [true, true, true, false, null]);
+});
+
 test('departmentOf skips the "Home Page" root of real category paths', () => {
   assert.equal(departmentOf('Home Page/Home/Rugs/Area Rugs'), 'Home');
   assert.equal(departmentOf('Home Page/Food/Beverages/Soda Pop'), 'Food');
@@ -325,6 +331,14 @@ test('items Walmart sells in a checked store are allowed even when a marketplace
   await assert.rejects(call('/api/walmart/products/999'), /sold by Rug Co/, 'no store offer: still rejected');
 });
 
+test('only Walmart\'s own live price joins the price history, not a marketplace seller\'s', async () => {
+  const product = (id, isRetailer) => ({ id, name: 'Rug', price: 9, seller: { name: isRetailer ? 'Walmart.com' : 'RugDirect', isRetailer } });
+  const { adapter } = liveAdapter({ source: { getById: async (id) => product(id, id === '1') } });
+  await adapter.getProduct('1');
+  await adapter.getProduct('2');
+  assert.deepEqual([adapter.tracker.history('walmart', '1').length, adapter.tracker.history('walmart', '2').length], [1, 0]);
+});
+
 test('product pages come from saved data instead of Walmart', async () => {
   let liveCalls = 0;
   const { adapter, db, tierStore } = liveAdapter({ source: { getById: async () => { liveCalls += 1; return null; } }, tiers: true });
@@ -333,6 +347,12 @@ test('product pages come from saved data instead of Walmart', async () => {
   assert.equal((await adapter.getProduct('701')).name, 'Rug', 'from the tier lists');
   const lamp = await adapter.getProduct('700');
   assert.deepEqual([lamp.name, lamp.seller.isRetailer], ['Lamp', true], 'from the store checks');
+  // Both with what the last online lookup said, as on the deal cards.
+  db.saveOnlineLookup('walmart', '700', { isWalmart: true, price: 6, offerType: 'STORE_ONLY', availableOnline: false }, today());
+  db.saveOnlineLookup('walmart', '701', { isWalmart: true, price: 18, offerType: 'ONLINE_AND_STORE', availableOnline: false }, today());
+  const online = async (id) => { const p = await adapter.getProduct(id); return [p.price, p.offerType, p.inStockOnline]; };
+  assert.deepEqual(await online('700'), [6, 'STORE_ONLY', false]);
+  assert.deepEqual(await online('701'), [18, 'ONLINE_AND_STORE', false]);
   assert.equal(liveCalls, 0);
   assert.equal(await adapter.getProduct('999'), null);
   assert.equal(liveCalls, 1, 'unknown items are looked up live');

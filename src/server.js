@@ -38,8 +38,9 @@ async function serveStatic(pathname, res) {
 export function createApp(registry = createDefaultRegistry()) {
   const routes = createRoutes(registry);
   return createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
     try {
+      const url = URL.parse(req.url, 'http://localhost');
+      if (!url) return sendJson(res, 400, { error: 'Bad request' }); // e.g. "GET //"
       if (url.pathname.startsWith('/api/')) {
         const match = matchRoute(routes, req.method, url.pathname);
         if (!match) return sendJson(res, 404, { error: 'Not found' });
@@ -48,8 +49,8 @@ export function createApp(registry = createDefaultRegistry()) {
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed' });
       if (await serveStatic(url.pathname, res)) return;
-      // SPA fallback
-      if (await serveStatic('/index.html', res)) return;
+      // Any other path opens the app (its pages are after the #); a missing file is a 404.
+      if (!extname(url.pathname) && await serveStatic('/index.html', res)) return;
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
       const status = err.status ?? 500;

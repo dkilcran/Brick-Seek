@@ -163,7 +163,6 @@ export const tier3Steps = {
     if (job) {
       await this.tiers.runJob(run, job, this.source, { keep: this.keepProduct(config), childrenOf });
       this.setMeta('tier3:searches', (this.meta('tier3:searches', run) ?? 0) + 1, run);
-      this.state = { ...state, searches: state.searches + 1 };
       return true;
     }
     const foundBySearch = this.tiers.count(3, run);

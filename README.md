@@ -22,7 +22,8 @@ npm test
   / In Store Deals, badge (Clearance, Rollback, Reduced Price, Markdown, Price
   drop, Lowest price ever), category, minimum discount, price range and text;
   sort by best match, % off, $ off, price or biggest recent drop.
-- **In Store Deals** (`#/stores`): the same, for items with a store deal.
+- **In Store Deals** (`#/stores`): the same, for items with a store deal; the
+  filters and sorting look at the store deal, not the online one.
 - **Search** (`#/search`): every item Walmart sells, online and in stores, 25 at
   a time. An item number, UPC or walmart.com link opens the product page.
 - **Product page**: the online deal, one list of the 15 nearest stores (plus
@@ -49,7 +50,7 @@ night (Chicago time), paced at about 28 calls a minute:
    each night Walmart's newest listings in those departments are added, and
    items none of the daily stores carries leave it.
 4. **Until 23:55:** Tier 3 items are checked at the daily stores, 20 at a
-   time (the whole list about three times a day), to find store-level
+   time (the whole list about twice a day), to find store-level
    Markdowns Walmart doesn't tag.
 
 Pages read only saved data, so visitors never wait on Walmart (except
@@ -129,7 +130,7 @@ scripts/                    categories.mjs (refresh categories.txt), perf.mjs, b
 | `GET /api/:retailer/stores?zip=` | nearby stores |
 | `GET /api/:retailer/store-check` | progress of the daily cycle |
 | `GET /api/:retailer/scan-config` | the settings, checked against Walmart's departments |
-| `GET /api/:retailer/debug/item/:id?storeId=`, `/debug/feed`, `/debug/taxonomy`, `/debug/serp/:id?store=` | raw Walmart (and SerpApi) responses, for diagnostics |
+| `GET /api/:retailer/debug/item/:id?storeId=`, `/debug/feed`, `/debug/taxonomy`, `/debug/tier3`, `/debug/serp/:id?store=` | raw Walmart (and SerpApi) responses and the tier 3 list, for diagnostics |
 
 ### Adding a retailer
 

@@ -12,13 +12,14 @@
 //                4. tier 1 + store-only deals (Clearance flag at a store, or a
 //                   Markdown) at all other stores
 //                5. Walmart.com's price and was-price for every deal item
-//   newItems   (config.nightlyNewItems, after checks): add each department's
-//              newest Walmart listings (its feed after the newest id seen)
-//              to the tier 3 list
+//   newItems   (config.nightlyNewItems, after checks): re-read the last
+//              newItemsWeeks weeks of listings in the feeds of
+//              newItemsDepartments, and add the ones sold in stores to the
+//              tier 3 list
 //   tier3build (schedule.tier3RebuildDay, after that): rebuild the tier 3
 //              list (everything sold in stores) from department and
-//              subcategory searches, keeping items already seen on a shelf;
-//              continues the next day if needed
+//              subcategory searches, keeping last week's list; continues the
+//              next day if needed (tier 3 lookups wait for it)
 //   tier3      until schedule.endAt (23:55): the next tier 3 items at the
 //              daily stores, continuing from where the previous day stopped
 //
@@ -364,7 +365,7 @@ export class StoreChecker {
   status() {
     const s = this.state;
     if (!s) return { state: 'not started yet' };
-    const { config } = this.loadConfig();
+    const { config, errors } = this.loadConfig();
     const segs = config ? this.segments(s, config).map((x) => x.name) : [];
     const building = this.meta('tier3:building');
     return {
@@ -414,6 +415,8 @@ export class StoreChecker {
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
       lastError: this.lastError,
+      // Problems in the settings files stop the cycle until they're fixed.
+      settingsErrors: errors?.length ? errors : null,
     };
   }
 }

@@ -4,12 +4,14 @@
 //
 // Product {
 //   retailer, id, name, brand, category, upc, sku, imageUrl, url,
+//   categoryNode,          // the retailer's category id path, or null
 //   msrp, price,           // price: the online price; msrp: what a discount is measured against, or null
 //   seller: { name, isRetailer },  // isRetailer false = marketplace seller
 //   rating, reviewCount,   // null when unknown
 //   specialOffer,          // 'clearance' | 'rollback' | null
 //   inStockOnline,         // boolean, null when unknown
-//   onlineOnly             // true when the retailer doesn't carry it in stores
+//   onlineOnly,            // true when the retailer doesn't carry it in stores
+//   offerType              // 'ONLINE_ONLY' | 'ONLINE_AND_STORE' | 'STORE_ONLY', null when unknown
 // }
 // Store {
 //   retailer, id, name, address, city, state, zip, phone, distanceMiles
@@ -18,7 +20,7 @@
 //   store: Store,
 //   price: number|null,    // in-store price, null if unknown
 //   quantity: number|null, // on-hand estimate, null if unknown
-//   status: 'in_stock' | 'limited' | 'out_of_stock' | 'unknown',
+//   status: 'in_stock' | 'limited' | 'out_of_stock' | 'unknown' | 'unconfirmed',
 //   aisle: string|null,
 //   clearance: boolean
 // }
@@ -137,7 +139,7 @@ export class RetailerAdapter {
   /**
    * Deal cards for the All Deals list (see lib/allDeals.js), unfiltered. The
    * default builds them from getDealCandidates (an online deal when the
-   * retailer flags one or the price is below msrp) and, with a ZIP,
+   * retailer flags one or the price is below msrp, and it's in stock) and, with a ZIP,
    * getLocalClearance (the cheapest store per item).
    * @returns {Promise<object[]>}
    */
@@ -147,13 +149,14 @@ export class RetailerAdapter {
       if (!cards.has(p.id)) {
         cards.set(p.id, {
           product: { retailer: p.retailer, id: p.id, name: p.name, imageUrl: p.imageUrl, category: p.category, url: p.url },
-          online: null, store: null, soldOnline: p.inStockOnline !== false, soldInStores: !p.onlineOnly, dropPercent: 0, atLowest: false,
+          online: null, store: null, soldOnline: p.offerType !== 'STORE_ONLY', soldOutOnline: p.inStockOnline === false && p.offerType !== 'STORE_ONLY',
+          soldInStores: !p.onlineOnly, dropPercent: 0, atLowest: false,
         });
       }
       return cards.get(p.id);
     };
     for (const p of await this.getDealCandidates()) {
-      if (!isSoldByRetailer(p) || !(p.price > 0) || !(p.specialOffer || p.msrp > p.price)) continue;
+      if (!isSoldByRetailer(p) || p.inStockOnline === false || !(p.price > 0) || !(p.specialOffer || p.msrp > p.price)) continue;
       const kind = p.specialOffer ?? 'reduced';
       const wasPrice = p.msrp > p.price ? p.msrp : null;
       Object.assign(cardFor(p), {

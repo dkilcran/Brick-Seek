@@ -27,6 +27,11 @@ test('Online Deals / In Store Deals: items with that kind of deal, always with a
   const stores = filterCards(cards, { where: ['stores'] });
   assert.deepEqual(ids(stores), ['both', 'shelf']);
   assert.ok(stores[0].online && stores[0].store, 'both lines shown');
+  // The other filters look at the kind of deal asked for: a Rollback online isn't one in the store.
+  assert.deepEqual(ids(filterCards(cards, { where: ['stores'], labels: ['rollback'] })), []);
+  assert.deepEqual(ids(filterCards(cards, { where: ['online'], labels: ['clearance'] })), []);
+  assert.deepEqual(ids(filterCards(cards, { where: ['online'], minDiscount: 40 })), [], 'both: 25% online, 44% in store');
+  assert.equal(filterCards(cards, { where: ['stores'] })[0].lowestPrice, 449);
 });
 
 test('badge filter, text, category, price range and minimum discount', () => {

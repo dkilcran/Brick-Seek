@@ -8,12 +8,13 @@ import { StorePrices } from '../src/retailers/walmart/storePrices.js';
 import { TierStore } from '../src/retailers/walmart/tierLists.js';
 import { WalmartAdapter } from '../src/retailers/walmart/index.js';
 import { filterCards, sortCards } from '../src/lib/allDeals.js';
+import { localDay } from '../src/lib/scanSchedule.js';
 const path = process.argv[2] ?? 'data/perf.db';
 const fresh = !existsSync(path);
 const tracker = new PriceTracker({ dbPath: path });
 const db = new StorePrices(tracker.db);
 const tiers = new TierStore(db);
-const day = new Date().toISOString().slice(0, 10);
+const day = localDay();
 const storeIds = Array.from({ length: 23 }, (_, i) => String(1000 + i));
 const time = async (label, fn) => { const t0 = performance.now(); const r = await fn(); console.log(label.padEnd(34), Math.round(performance.now() - t0), 'ms'); return r; };
 if (fresh) {

@@ -5,7 +5,8 @@ Walmarts, and `categories.txt` which of Walmart's departments and categories
 it covers. Edit them on GitHub (open the file, click the pencil, commit); the
 site redeploys and picks up the change. Check the result at
 `/api/walmart/scan-config` on the live site, and daily progress at
-`/api/walmart/store-check`.
+`/api/walmart/store-check` (a mistake in the settings stops the store checks
+and shows there as `settingsErrors`).
 
 ## Departments and categories (`categories.txt`)
 
@@ -64,8 +65,8 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    sold in stores. Walmart numbers new listings above older ones but
    prices them over weeks (Dec 15: 1 of the newest 200 priced in Home
    Improvement, 144 of 200 a few weeks older), so each night re-reads the
-   last `newItemsWeeks` weeks of listings (8: ~530 feed pages, 20-30 minutes;
-   Home alone ~225). `/store-check` shows the window (`newItems.from` to
+   last `newItemsWeeks` weeks of listings (8 weeks of the 11 departments: ~72
+   feed pages, ~10 minutes). `/store-check` shows the window (`newItems.from` to
    `frontier`, the newest listing the night before).
 4. On `schedule.tier3RebuildDay` (Monday): rebuild the **tier 3** list
    (everything sold by Walmart in stores in your departments). Each
@@ -82,7 +83,8 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    is kept and the finds are added (search can't list everything), except
    items sold online only or excluded from Walmart's API; items none of the
    `dailyStores` has leave the list during the week. If it isn't done by
-   `endAt` it continues the next day. `/store-check` shows each build's
+   `endAt` it continues the next day, and tier 3 store lookups wait until
+   it's done. `/store-check` shows each build's
    searches, start and finish, and how many items the searches found
    (`foundBySearch`, incl. the nightly new listings), how many of last
    week's they found again (`refound`) and how many were kept from last week
@@ -103,7 +105,7 @@ splits most of a band was out of reach.
 | --- | --- |
 | `zips` | ZIP codes the stores were chosen for (informational). |
 | `schedule` | `productListAt`, `storeChecksAt`, `endAt` ("HH:MM", Chicago time) and `tier3RebuildDay` (a weekday). |
-| `stores` | Walmart stores to track. `label` is just for you. Find store numbers at `/api/walmart/stores?zip=XXXXX&limit=50`. |
+| `stores` | Walmart stores to track. `label` is the name shown on deal cards. Find store numbers at `/api/walmart/stores?zip=XXXXX&limit=50`. |
 | `dailyStores` | Full checks every day, and tier 3 slices (home and work stores). |
 | `rotatingStoresPerDay` | How many of the other stores also get the full checks each day, taking turns. |
 | `departmentQueries` | Search words per department (Walmart's search needs text). Departments not listed use their own name, which works for most ("food": 26,535 in-store items in Food; "seasonal": 36,265) but not all ("auto & tires": 0, so Auto & Tires uses "automotive", "auto", ...). The departments themselves are in `categories.txt`. |
@@ -112,7 +114,7 @@ splits most of a band was out of reach.
 | `tier3Subcategories` | `true` (default): the weekly Tier 3 rebuild also searches every Walmart category of your departments by its own name, limited to that category (in stores, sold by Walmart), as a second way in next to the department words. `false` turns it off. |
 | `nightlyNewItems` | `true`: each night after the store checks, add the recent Walmart listings of `newItemsDepartments` to Tier 3 once priced and sold in stores. The feeds don't say which items are in stores, so each listing not known yet is looked up on Walmart.com first (20 per lookup) and only store items join; online-only answers are remembered. (Dec 17, without that check, the first 8-week read added 43,499 mostly online-only items.) Turning it off during a run stops the run and withdraws its additions no store has a price for. |
 | `newItemsDepartments` | The departments whose new listings are read (default: all). Since Dec 20 every department except Home, Auto & Tires and Sports & Outdoors: each of those would cost 125-340 feed pages a night for almost no store items (Dec 20 sample of priced recent listings sold in stores: Home 0 of 46, Auto 0 of 50, Sports 1 of 31; ~3,100-8,600 new listings a week each, mostly shipped by suppliers). The others cost 1-19 pages a night (~70 together); store items a week: Food ~78 (39 of 40 sold in stores), Toys ~70, Home Improvement ~25, Household Essentials ~18, Office ~15, Patio & Garden ~15, Party ~14, Electronics ~8, Arts ~7. |
-| `newItemsWeeks` | How many weeks of recent listings the nightly new listings re-read (1-26, default 8). More weeks catch more items Walmart priced late, at ~65 feed pages (~3 minutes) a week. |
+| `newItemsWeeks` | How many weeks of recent listings the nightly new listings re-read (1-26, default 8). More weeks catch more items Walmart priced late, at ~9 feed pages (~1 minute) a week. |
 | `dealFeeds` | `true` (default): after the morning search, also read Walmart's Clearance, Rollback and Reduced Price feeds (sold by Walmart only) into the lists. `false` turns them off. |
 | `markdownPercent` | A store price at least this many percent below the item's highest valid store price (current, sold by Walmart, at any store, or that store's own earlier price) is labeled **Markdown**. Default 10. |
 | `restartChecks` | Change this to any new value to restart today's cycle right away. |

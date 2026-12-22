@@ -159,7 +159,7 @@ export class WalmartAdapter extends RetailerAdapter {
   }
 
   /**
-   * Deal lists show only the departments in config/store-scan.json (items
+   * Deal lists show only the departments in config/categories.txt (items
    * with no department are kept).
    * @returns {(category: string|null) => boolean}
    */
@@ -220,27 +220,37 @@ export class WalmartAdapter extends RetailerAdapter {
     const stored = this.storedProduct(id);
     if (stored) return this.withReference(stored);
     const product = await this.source.getById(id);
-    if (product) this.tracker.record(this.id, product.id, product.price);
+    // Walmart's own prices only: a marketplace seller's would show up as "Lowest price ever".
+    if (product?.seller.isRetailer) this.tracker.record(this.id, product.id, product.price);
     return product && this.withReference(product);
   }
 
   /**
    * A product from saved data, so pages don't wait on Walmart: the tier 1/2
-   * lists, then what the store checks saw. Only items Walmart itself sells;
-   * anything else is looked up live.
+   * lists, then what the store checks saw, both with the last online lookup's
+   * price and availability (as on the deal cards). Only items Walmart itself
+   * sells; anything else is looked up live.
    */
   storedProduct(id) {
     const key = String(id);
     const listed = this.tierStore?.product(key);
-    if (listed) return { ...listed, url: this.productUrl(key) };
+    const info = this.storeData?.item(this.id, key);
+    // What the lookup said, where it said something (no price: a marketplace seller's offer).
+    const online = {};
+    if (info?.online_lookup_date) {
+      if (info.online_price > 0) online.price = info.online_price;
+      if (info.online_available != null) online.inStockOnline = info.online_available === 1;
+      if (info.online_only != null) online.onlineOnly = info.online_only === 1;
+      if (info.online_offer_type) online.offerType = info.online_offer_type;
+    }
+    if (listed) return { ...listed, ...online, url: this.productUrl(key) };
     if (!this.storeData?.soldInStores(this.id, key)) return null;
-    const info = this.storeData.item(this.id, key);
     return {
       retailer: this.id, id: key, sku: key, upc: null, name: info?.title ?? `Item ${key}`, brand: null,
       category: info?.department ?? null, imageUrl: info?.image_url ?? null, url: this.productUrl(key),
-      // Only store prices are known; the online offer wasn't looked up.
       price: null, msrp: null, seller: { name: 'Walmart.com', isRetailer: true },
-      rating: null, reviewCount: null, specialOffer: null, inStockOnline: null, onlineOnly: false,
+      rating: null, reviewCount: null, specialOffer: null, inStockOnline: null, onlineOnly: false, offerType: null,
+      ...online,
     };
   }
 
@@ -447,10 +457,11 @@ export class WalmartAdapter extends RetailerAdapter {
     return this.source.localClearance(zip, opts);
   }
 
-  /** The checked stores among Walmart's 50 nearest to a ZIP, nearest first. */
+  /** The checked stores among Walmart's 50 nearest to a ZIP, nearest first, named by their settings label (Walmart's names repeat). */
   async checkedStoresNear(zip) {
     const checked = new Set(this.storeData.scannedStores(this.id));
-    return (await this.source.stores(zip, { limit: 50 })).filter((s) => checked.has(s.id));
+    const labels = this.storeLabels();
+    return (await this.source.stores(zip, { limit: 50 })).filter((s) => checked.has(s.id)).map((s) => ({ ...s, name: labels.get(s.id) ?? s.name }));
   }
 
   /**

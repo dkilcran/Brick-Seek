@@ -20,7 +20,8 @@ const state = {
   zip: storage.get('zip') ?? '',
 };
 
-const STATUS_LABEL = { in_stock: 'In stock', limited: 'Limited', out_of_stock: 'Out of stock', unknown: 'Check store', unconfirmed: 'Not confirmed' };
+const TITLE = 'Clearance Tracker';
+const STATUS_LABEL = { in_stock: 'In stock', limited: 'Limited', out_of_stock: 'Out of stock', unknown: 'Stock unknown', unconfirmed: 'Not confirmed' };
 
 // ---------- helpers ----------
 function esc(value) {
@@ -47,8 +48,9 @@ function go(path, params = {}) {
   location.hash = qs ? `${path}?${qs}` : path;
 }
 
+/** Use this ZIP from now on ('' for none). */
 function setZip(zip) {
-  if (!/^\d{5}$/.test(zip)) return;
+  if (zip && !/^\d{5}$/.test(zip)) return;
   state.zip = zip;
   $zip.value = zip;
   storage.set('zip', zip);
@@ -378,7 +380,11 @@ async function itemView(retailerId, id, query) {
     return;
   }
 
+  document.title = `${product.name} · ${TITLE}`;
   const off = pctOff(product.price, product.msrp);
+  // The lead store price can be from a tracked store that isn't near this ZIP.
+  const where = !product.storeOffers?.length ? 'online'
+    : !inv || inv.results.some((x) => x.price === product.price) ? 'at nearby stores' : 'at a farther store';
   $app.innerHTML = `
     <p><a href="#/?retailer=${esc(r.id)}">← All Deals</a></p>
     <div class="product-head">
@@ -391,7 +397,7 @@ async function itemView(retailerId, id, query) {
           ${product.category ? `<span>${esc(product.category)}</span>` : ''}
         </div>
         <div class="price-row">
-          <span class="price">${money(product.price)}</span><span class="muted">${product.storeOffers?.length ? 'at nearby stores' : 'online'}</span>
+          <span class="price">${money(product.price)}</span><span class="muted">${where}</span>
           ${product.offerType === 'STORE_ONLY' ? '<span class="badge instore">Store only</span>'
             : product.inStockOnline === false && !product.onlineOnly ? '<span class="badge signal">Sold out online</span>' : ''}
           ${product.onlineOnly ? '<span class="badge signal">Online only: not sold in stores</span>' : ''}
@@ -448,11 +454,13 @@ async function itemView(retailerId, id, query) {
 
 /** The price history chart: Walmart.com's price, or the price at one store (picked from a list). */
 function renderHistory($select, $el, online, stores) {
+  const box = getComputedStyle($el);
+  const width = $el.clientWidth - parseFloat(box.paddingLeft) - parseFloat(box.paddingRight);
   const draw = (key) => {
     const store = stores.find((s) => s.store.id === key);
     $el.innerHTML = store
-      ? `${priceChart(store.points)}<p class="muted note after-chart">Price at ${esc(store.store.name)}. A day without a check shows the last price seen; store prices are kept 14 days.</p>`
-      : priceChart(online);
+      ? `${priceChart(store.points, width)}<p class="muted note after-chart">Price at ${esc(store.store.name)}. A day without a check shows the last price seen; store prices are kept 14 days.</p>`
+      : priceChart(online, width);
   };
   if (stores.length) {
     $select.innerHTML = `<option value="online">Online (walmart.com)</option>${stores.map((s) =>
@@ -477,7 +485,7 @@ function renderInventory($el, r, product, inv, { radius, sort }) {
       <div class="stat"><div class="label">Lowest price</div><div class="value">${money(s.lowestPrice)}</div></div>
       <div class="stat"><div class="label">Clearance stores</div><div class="value brand-text">${s.clearanceStores}</div></div>
     </div>
-    <div class="section-title"><h2>Stores near ${esc(inv.zip)}</h2><span class="muted">Checked ${new Date(inv.checkedAt).toLocaleTimeString()}</span></div>
+    <div class="section-title"><h2>Stores near ${esc(inv.zip)}</h2></div>
     <form class="toolbar" id="inv-tools">
       ${hasDistance ? `<div class="field"><label for="r2">Radius</label><select id="r2" name="radius">${[10, 25, 50, 100].map((m) => `<option value="${m}" ${String(m) === String(radius) ? 'selected' : ''}>${m} mi</option>`).join('')}</select></div>` : ''}
       <div class="field"><label for="s2">Sort by</label><select id="s2" name="sort">
@@ -495,13 +503,13 @@ function renderInventory($el, r, product, inv, { radius, sort }) {
     $el.querySelector('#store-table').innerHTML = rows.length ? `<div class="table-scroll"><table>
       <thead><tr><th>Store</th><th class="hide-sm">Address</th>${hasDistance ? '<th>Distance</th>' : ''}<th>Price</th><th>Availability</th>${showQty ? '<th class="hide-sm">Aisle</th>' : ''}</tr></thead>
       <tbody>${rows.map((x) => `<tr>
-        <td><div class="store-name">${esc(x.store.name)}</div>${x.store.phone ? `<div class="muted note">${esc(x.store.phone)}</div>` : ''}</td>
+        <td><div class="store-name">${esc(x.store.name)}</div>${x.store.address ? `<div class="muted note only-sm">${esc(x.store.address)}</div>` : ''}${x.store.phone ? `<div class="muted note">${esc(x.store.phone)}</div>` : ''}</td>
         <td class="hide-sm">${esc([x.store.address, x.store.city, x.store.state, x.store.zip].filter(Boolean).join(', '))}</td>
         ${hasDistance ? `<td class="num">${x.store.distanceMiles != null ? `${x.store.distanceMiles} mi` : '—'}</td>` : ''}
         <td class="num">${priceCell(x, product, r)}</td>
-        <td><span class="badge ${esc(x.status)}">${STATUS_LABEL[x.status] ?? esc(x.status)}${showQty && x.quantity ? ` · ${x.quantity}` : ''}</span>${x.seenOn ? `<div class="muted small">Store price ${x.justChecked ? 'checked just now' : `checked ${esc(x.seenOn)}`}</div>` : ''}${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ''}</td>
+        <td><span class="badge ${esc(x.status)}">${x.status === 'unknown' && x.price == null && !x.justChecked ? 'Not checked' : STATUS_LABEL[x.status] ?? esc(x.status)}${showQty && x.quantity ? ` · ${x.quantity}` : ''}</span>${x.seenOn ? `<div class="muted small">Store price ${x.justChecked ? 'checked just now' : `checked ${esc(x.seenOn)}`}</div>` : ''}${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ''}</td>
         ${showQty ? `<td class="hide-sm">${esc(x.aisle ?? '—')}</td>` : ''}
-      </tr>`).join('')}</tbody></table></div>` : '<div class="empty card">No stores match. Try a wider radius.</div>';
+      </tr>`).join('')}</tbody></table></div>` : `<div class="empty card">No stores match. Try ${hasDistance ? 'a wider radius or ' : ''}"All stores".</div>`;
   };
   drawTable('all');
   const currentFilter = () => $el.querySelector('#f2').value;
@@ -515,7 +523,9 @@ function renderInventory($el, r, product, inv, { radius, sort }) {
     drawTable(currentFilter());
     try {
       const res = await api(`/api/${r.id}/products/${encodeURIComponent(product.id)}/check-store?store=${encodeURIComponent(storeId)}${verify ? '&verify=1' : ''}`);
-      Object.assign(row, { price: res.price, status: res.status, clearance: Boolean(res.clearance), label: res.clearance ? 'Clearance' : res.rollback ? 'Rollback' : null, unconfirmed: Boolean(res.unconfirmed), wasPrice: res.wasPrice ?? null, seenOn: res.seenOn ?? row.seenOn, note: res.note ?? null, checked: res.price != null, justChecked: true });
+      // Walmart's flags come with the check; a Markdown or list label still holds at the same price or lower.
+      const kept = res.price != null && res.price <= row.price && row.label !== 'Clearance' ? row.label : null;
+      Object.assign(row, { price: res.price, status: res.status, clearance: Boolean(res.clearance), label: res.clearance ? 'Clearance' : res.rollback ? 'Rollback' : kept, unconfirmed: Boolean(res.unconfirmed), wasPrice: res.wasPrice ?? null, seenOn: res.seenOn ?? row.seenOn, note: res.note ?? null, checked: res.price != null, justChecked: true });
     } catch (err) {
       row.note = err.message;
     }
@@ -557,13 +567,14 @@ function priceCell(x, product, r) {
   return `<strong>${money(x.price)}</strong>${label ? ` <span class="badge ${badgeClass(label)}${x.unconfirmed ? ' outline' : ''}">${esc(label)}${x.unconfirmed ? '?' : ''}</span>` : ''}${online != null && x.price < online - 0.01 && !label ? ' <span class="badge off">Below online</span>' : ''}${!label && x.wasPrice ? `<div class="muted small">Walmart "was" ${money(x.wasPrice)}</div>` : ''}${x.checked ? `<div class="small">${check('Recheck')}</div>` : ''}`;
 }
 
-function priceChart(history) {
+/** An SVG step chart, drawn at `width` pixels so its text isn't stretched. */
+function priceChart(history, width) {
   if (!history?.length) return '<div class="empty">No price history yet. We record prices each time this item is checked.</div>';
-  const W = 800; const H = 220; const P = { l: 52, r: 12, t: 12, b: 26 };
+  const W = Math.max(280, Math.round(width || 800)); const H = 220; const P = { l: 52, r: 12, t: 12, b: 26 };
   const prices = history.map((p) => p.price);
   let min = Math.min(...prices); let max = Math.max(...prices);
   if (min === max) { min -= 1; max += 1; }
-  const pad = (max - min) * 0.1; min -= pad; max += pad;
+  const pad = (max - min) * 0.1; min = Math.max(0, min - pad); max += pad;
   const x = (i) => P.l + (history.length === 1 ? 0 : (i / (history.length - 1)) * (W - P.l - P.r));
   const y = (v) => P.t + (1 - (v - min) / (max - min)) * (H - P.t - P.b);
   // step line: prices hold until they change
@@ -574,7 +585,7 @@ function priceChart(history) {
   const dates = [0, Math.floor((history.length - 1) / 2), history.length - 1];
   const low = Math.min(...prices); const high = Math.max(...prices);
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price history">
-      ${ticks.map((v) => `<line class="grid" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">$${v.toFixed(0)}</text>`).join('')}
+      ${ticks.map((v) => `<line class="grid" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">$${v.toFixed(max - min < 20 ? 2 : 0)}</text>`).join('')}
       <path class="area" d="${area}"/><path class="line" d="${d}"/>
       ${dates.map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === history.length - 1 ? 'end' : 'middle'}">${esc(history[i].date)}</text>`).join('')}
     </svg>
@@ -616,6 +627,7 @@ async function render() {
   const mine = document.createElement('div');
   $app = mine;
   $root.replaceChildren(mine);
+  document.title = TITLE;
   const page = parts[0] === 'stores' ? 'stores' : parts[0] === 'search' || parts[0] === 'r' ? 'other' : 'all';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   window.scrollTo(0, 0);
@@ -635,7 +647,11 @@ async function boot() {
   $zip.value = state.zip;
   document.getElementById('zip-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    setZip($zip.value.trim());
+    const zip = $zip.value.trim();
+    setZip(zip);
+    const { parts, query } = parseHash();
+    // A product page's link has its own ZIP, which would win over the new one.
+    if (parts[0] === 'r' && (query.get('zip') ?? '') !== zip) return go(`/${parts.join('/')}`, { ...Object.fromEntries(query), zip });
     render();
   });
   try {

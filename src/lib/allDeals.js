@@ -67,11 +67,10 @@ export function signalsFrom(price, { days = 0, previous = null, lowest = null } 
   };
 }
 
-/** Labels a filter can pick: the deal kinds plus price-history badges. */
-function cardLabels(card) {
+/** Labels a filter can pick: the kinds of the given deal lines plus price-history badges. */
+function cardLabels(card, lines) {
   const out = new Set();
-  for (const line of [card.online, card.store]) {
-    if (!line) continue;
+  for (const line of lines) {
     if (line.kind === 'offer') { out.add('rollback'); out.add('reduced'); } else out.add(line.kind);
   }
   if (card.dropPercent >= 1) out.add('drop');
@@ -81,7 +80,9 @@ function cardLabels(card) {
 
 /**
  * The cards matching the filters, each with its best discount, lowest price
- * and score (see summarize). Cards always keep all their deal lines.
+ * and score (see summarize). The filters, sorting and score look only at the
+ * deals `where` asks for (In Store Deals + Clearance: clearance in the store,
+ * not just online), but a card always keeps both its deal lines.
  * @param {object} f
  * @param {string[]} [f.where]  'online' (has an online deal) and/or 'stores' (has a store deal); default both
  * @param {string[]} [f.labels]  any of the deal kinds, 'drop' (price drop) and 'lowest' (lowest price ever)
@@ -93,14 +94,15 @@ export function filterCards(cards, { where = ['online', 'stores'], labels = [], 
   const words = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   const out = [];
   for (const card of cards) {
-    if (!((w.has('online') && card.online) || (w.has('stores') && card.store))) continue;
-    if (wanted.size && ![...cardLabels(card)].some((l) => wanted.has(l))) continue;
+    const lines = [w.has('online') && card.online, w.has('stores') && card.store].filter(Boolean);
+    if (!lines.length) continue;
+    if (wanted.size && ![...cardLabels(card, lines)].some((l) => wanted.has(l))) continue;
     if (category && card.product.category !== category) continue;
     if (words.length) {
       const text = `${card.product.name ?? ''} ${card.product.id}`.toLowerCase();
       if (!words.every((x) => text.includes(x))) continue;
     }
-    const best = summarize(card);
+    const best = summarize(card, lines);
     if (minPrice != null && best.lowestPrice < minPrice) continue;
     if (maxPrice != null && best.lowestPrice > maxPrice) continue;
     if (best.percentOff < minDiscount) continue;
@@ -109,9 +111,8 @@ export function filterCards(cards, { where = ['online', 'stores'], labels = [], 
   return out;
 }
 
-/** Best % / $ off and lowest price across a card's lines, and a ranking score. */
-export function summarize(card) {
-  const ls = [card.online, card.store].filter(Boolean);
+/** Best % / $ off and lowest price across some of a card's deal lines, and a ranking score. */
+function summarize(card, ls) {
   const percentOff = Math.max(0, ...ls.map((l) => l.percentOff ?? 0));
   const dollarsOff = Math.max(0, ...ls.map((l) => l.dollarsOff ?? 0));
   const lowestPrice = Math.min(...ls.map((l) => l.price ?? Infinity));

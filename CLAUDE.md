@@ -155,7 +155,17 @@
   Auto & Tires 58 of 58 online only, Home 42 of 42, Toys 17 of 27, Food 0
   of 55 (all also in stores). Since Dec 19 nightly new listings look each
   unknown candidate up (`/items`, 20 per call) and add only store items,
-  for `newItemsDepartments` (Food, Toys).
+  for `newItemsDepartments` (since Dec 21 all but Home, Auto & Tires and
+  Sports & Outdoors).
+- **A search with an SQL word in it** ("update", "insert", "delete",
+  `brand:RiceSelect`) gets 403 "incorrect query string" (Dec 21); such a
+  search is skipped (`refusedSearch` in tierLists.js).
+- **Shop pages** ("Shop All Pantry", brand shops) have items filed under them,
+  so a "#" on one only stops its search (Dec 21). Their results are nearly
+  all found elsewhere too (Dec 22, Food: 0-6 missing per 25).
+- **Some store items can't be found by the in-store search at all** (Dec 21:
+  12 of 12 sampled Home and Sports items), though `/items` answers for them;
+  all 12 were "Not available" at the 4 daily stores.
 - **`availableOnline: false` is mostly "sold out online", not "store
   only"** (Dec 20: 100 cards then badged "Store only": 89 `ONLINE_AND_STORE`
   with online stock "Not available", 9 `STORE_ONLY`, e.g. bakery donuts).

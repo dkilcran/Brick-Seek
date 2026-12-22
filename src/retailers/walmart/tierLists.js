@@ -49,7 +49,7 @@ export const addCounts = (totals, got, keys = FEED_COUNTS) => Object.fromEntries
  * "insert", "delete", brand:RiceSelect). Dec 21: the rebuild retried a
  * RiceSelect brand search every minute for hours.
  */
-export const refusedSearch = (err) => /\b400\b/.test(err.message) || /\b403\b.*incorrect query string/i.test(err.message);
+const refusedSearch = (err) => /^Walmart API (400\b|403\b.*incorrect query string)/i.test(err.message);
 
 /** 'rollback' or 'reduced' from a job's special_offers filter (null for other filters). */
 function offerOf(filters) {
@@ -90,7 +90,6 @@ export class TierStore {
         offer      TEXT,            -- tier 2: 'rollback' or 'reduced'; tier 3: 'kept' (carried over, not found by the build's searches)
         PRIMARY KEY (retailer, tier, run, item_id)
       ) WITHOUT ROWID;
-      -- Product details (JSON) of tier 1/2 items, for deal cards and product pages.
       -- Tier 3 search results set aside (other department, excluded) during a
       -- build, so a page of them seen before counts as nothing new; cleared
       -- when the build completes.
@@ -100,6 +99,7 @@ export class TierStore {
         item_id  TEXT NOT NULL,
         PRIMARY KEY (retailer, run, item_id)
       ) WITHOUT ROWID;
+      -- Product details (JSON) of tier 1/2 items, for deal cards and product pages.
       CREATE TABLE IF NOT EXISTS tier_products (
         retailer TEXT NOT NULL,
         item_id  TEXT NOT NULL,
@@ -384,7 +384,7 @@ export class TierStore {
    * isShelfListing), added to every run given. Items another seller sells, or
    * outside the kept departments, are skipped; so are items not yet listed
    * that `admit` turns down (tier 3: not known to be sold in stores). Counts
-   * how many were already listed, and returns the highest shelf listing's id.
+   * how many were already listed.
    * @param {string|string[]} runs
    * @param {{ offer?: 'clearance'|'rollback'|'reduced', tier?: 3, department: string }} job
    * @param {object} opts
@@ -397,16 +397,14 @@ export class TierStore {
     const targets = [].concat(runs);
     const run = targets[0];
     const has = this.db.prepare('SELECT 1 FROM tier_items WHERE retailer = ? AND tier = ? AND run = ? AND item_id = ?');
-    const out = { items: 0, otherSeller: 0, added: 0, alreadyListed: 0, skipped: 0, notListings: 0, notInStores: 0, lastListingId: null };
+    const out = { items: 0, otherSeller: 0, added: 0, alreadyListed: 0, skipped: 0, notListings: 0, notInStores: 0 };
     transaction(this.db, () => {
       for (const item of items ?? []) {
         if (!item?.itemId) continue;
         out.items += 1;
         if (!isWalmartSeller(item)) { out.otherSeller += 1; continue; }
         const p = toProduct(item);
-        const listing = isShelfListing(item);
-        if (tier === 3 && !listing) { out.notListings += 1; continue; }
-        if (listing && (out.lastListingId === null || Number(p.id) > Number(out.lastListingId))) out.lastListingId = p.id;
+        if (tier === 3 && !isShelfListing(item)) { out.notListings += 1; continue; }
         if (!keep(p)) { out.skipped += 1; continue; }
         if (has.get(this.retailer, tier, run, p.id)) out.alreadyListed += 1;
         else if (!admit(p)) { out.notInStores += 1; continue; }

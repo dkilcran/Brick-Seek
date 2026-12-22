@@ -95,14 +95,10 @@ export class StorePrices {
         PRIMARY KEY (retailer, scope, item_id)
       ) WITHOUT ROWID;
     `);
-    // Added Nov 2026 to databases made before.
-    for (const [table, column, type] of [['store_prices', 'rollback', 'INTEGER'], ['store_latest', 'rollback', 'INTEGER'],
-      ['store_prices', 'confirmed', 'INTEGER'], ['store_latest', 'confirmed', 'INTEGER'], ['store_markdowns', 'confirmed', 'INTEGER'],
-      ['store_items', 'online_signature', 'TEXT'], ['store_latest', 'verified_on', 'TEXT'], ['store_latest', 'verified_pickup', 'INTEGER'],
-      ['store_latest', 'verified_aisle', 'TEXT'], ['store_items', 'online_offer_type', 'TEXT']]) {
-      if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    // Added Dec 20, 2026: databases made before get the column.
+    if (!db.prepare('PRAGMA table_info(store_items)').all().some((c) => c.name === 'online_offer_type')) {
+      db.exec('ALTER TABLE store_items ADD COLUMN online_offer_type TEXT');
     }
-    this.moveRefusals();
     const priceCols = '(retailer, store_id, item_id, date, price, was_price, in_stock, seller, clearance, rollback, confirmed)';
     const priceUpdates = (table, { inStock = 'excluded.in_stock', confirmed = 'excluded.confirmed' } = {}) => `price = excluded.price,
       was_price = excluded.was_price, in_stock = ${inStock}, seller = excluded.seller,
@@ -244,22 +240,6 @@ export class StorePrices {
       ON CONFLICT (retailer, item_id) DO UPDATE SET online_only = 1`);
     for (const id of ids) mark.run(retailer, String(id));
     this.onlineVersion += 1;
-  }
-
-  /**
-   * Dec 8, 2026: refusals moved from store_items columns to item_refusals.
-   * Online ones (refused_date) carry over; store ones (store_refused_date)
-   * didn't say which store refused them, so they're dropped and relearned.
-   */
-  moveRefusals() {
-    const columns = this.db.prepare('PRAGMA table_info(store_items)').all().map((c) => c.name);
-    if (!columns.includes('refused_date')) return;
-    transaction(this.db, () => {
-      this.db.exec(`INSERT OR IGNORE INTO item_refusals (retailer, scope, item_id, date)
-        SELECT retailer, 'online', item_id, refused_date FROM store_items WHERE refused_date IS NOT NULL`);
-      for (const index of ['store_items_refused', 'store_items_refused_date', 'store_items_store_refused_date']) this.db.exec(`DROP INDEX IF EXISTS ${index}`);
-      for (const column of ['refused_date', 'store_refused_date']) if (columns.includes(column)) this.db.exec(`ALTER TABLE store_items DROP COLUMN ${column}`);
-    });
   }
 
   /**
@@ -597,8 +577,9 @@ export class StorePrices {
   // ---- upkeep -------------------------------------------------------------------
 
   /**
-   * Drop prices older than PRICE_DAYS. If the database is still over maxMb (the
-   * Render disk is 1 GB), the change log is cut to a week; current prices are kept.
+   * Drop prices older than PRICE_DAYS and refusals older than REFUSED_DAYS. If
+   * the database is still over maxMb (the Render disk is 1 GB), the change log
+   * is cut to a week; current prices are kept.
    */
   async prune(now = Date.now(), { maxMb = 700 } = {}) {
     await this.deleteHistoryBefore(dayBefore(now, PRICE_DAYS));
@@ -608,6 +589,7 @@ export class StorePrices {
     }
     this.db.prepare('DELETE FROM store_latest WHERE date < ?').run(dayBefore(now, PRICE_DAYS));
     this.db.prepare('DELETE FROM store_markdowns WHERE date < ?').run(dayBefore(now, PRICE_DAYS));
+    this.db.prepare('DELETE FROM item_refusals WHERE date < ?').run(dayBefore(now, REFUSED_DAYS));
   }
 
   /** Delete change-log rows dated before `date`, 5,000 at a time so requests aren't held up. */

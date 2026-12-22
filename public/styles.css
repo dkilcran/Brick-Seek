@@ -10,6 +10,7 @@
   --warn: #b26a00;
   --bad: #c62828;
   --radius: 12px;
+  color-scheme: light dark; /* form controls and scrollbars follow the theme too */
 }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #0f1216; --card: #181c22; --text: #e7ebf0; --muted: #9aa6b4; --border: #2a313a; }
@@ -56,8 +57,8 @@ input:focus, select:focus { outline: 2px solid var(--retailer); outline-offset: 
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
 .product-card { display: flex; flex-direction: column; gap: 8px; color: var(--text); }
 .product-card:hover { text-decoration: none; border-color: var(--retailer); }
-.thumb { aspect-ratio: 4/3; border-radius: 8px; background: linear-gradient(135deg, var(--bg), var(--border)); display: grid; place-items: center; font-size: 38px; font-weight: 800; color: var(--muted); overflow: hidden; }
-.thumb img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.thumb { aspect-ratio: 4/3; border-radius: 8px; background: linear-gradient(135deg, var(--bg), var(--border)); display: grid; place-items: center; font-size: 38px; font-weight: 800; color: var(--muted); overflow: hidden; position: relative; }
+.thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; }
 .product-card .name { font-weight: 600; line-height: 1.3; }
 .price-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .price { font-size: 20px; font-weight: 800; }
@@ -94,6 +95,7 @@ th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: v
 tr:last-child td { border-bottom: 0; }
 td.num { font-variant-numeric: tabular-nums; }
 .store-name { font-weight: 600; }
+.only-sm { display: none; }
 .table-scroll { overflow-x: auto; border-radius: var(--radius); }
 
 .chart { width: 100%; height: 220px; }
@@ -114,9 +116,10 @@ td.num { font-variant-numeric: tabular-nums; }
   nav a { white-space: nowrap; }
   th, td { padding: 10px 8px; }
   .hide-sm { display: none; }
+  .only-sm { display: block; }
 }
 
-.linkish { background: none; border: 0; padding: 0; color: var(--link, #0071dc); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+.linkish { background: none; border: 0; padding: 0; color: var(--retailer); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
 .linkish:disabled { color: var(--muted); cursor: default; }
 
 /* All Deals cards: up to two deal lines, Online (outlined badge) and In store (filled). */
@@ -145,10 +148,9 @@ details.multi summary { list-style: none; cursor: pointer; height: 44px; display
 details.multi summary::after { content: '▾'; margin-left: auto; padding-left: 8px; color: var(--muted); }
 details.multi summary::-webkit-details-marker { display: none; }
 .multi-menu { position: absolute; z-index: 5; top: 48px; left: 0; right: 0; min-width: 180px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
-.multi-menu label { display: flex; gap: 8px; align-items: center; padding: 8px; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); font-weight: 500; }
+.multi-menu label { display: flex; gap: 8px; align-items: center; padding: 8px; font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); font-weight: 500; white-space: nowrap; }
 .badge-chips { justify-content: center; margin: 16px auto 4px; max-width: 900px; }
 .multi-menu input[type=checkbox] { width: auto; height: auto; margin: 0; }
-.multi-menu label { white-space: nowrap; }
 
 /* Small text and spacing used across the pages (was inline styles). */
 .small { font-size: 12px; }

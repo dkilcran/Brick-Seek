@@ -55,7 +55,9 @@ function requireRetailerItem(adapter, product) {
   if (!product) throw new HttpError(404, 'Product not found');
   const storeOffers = adapter.storeOffers?.(product.id) ?? [];
   if (storeOffers.length) {
-    const best = storeOffers[0];
+    // The cheapest store that has it, confirmed ones first (as on the deal cards).
+    const inStock = storeOffers.filter((o) => o.inStock !== false);
+    const best = inStock.find((o) => !o.unconfirmed) ?? inStock[0] ?? storeOffers[0];
     return {
       ...product,
       onlinePrice: product.price ?? null,
@@ -112,7 +114,6 @@ export function createRoutes(registry, { scanConfigPath = process.env.SCAN_CONFI
         radiusMiles,
         summary: summarizeAvailability(results),
         results,
-        checkedAt: new Date().toISOString(),
       };
     }],
 
@@ -315,12 +316,20 @@ function compile(pattern) {
   return { regex: new RegExp(`^${source}/?$`), keys };
 }
 
+function decodeParam(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new HttpError(400, 'Malformed URL');
+  }
+}
+
 export function matchRoute(routes, method, pathname) {
   for (const route of routes) {
     if (route.method !== method) continue;
     const m = route.regex.exec(pathname);
     if (!m) continue;
-    const params = Object.fromEntries(route.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
+    const params = Object.fromEntries(route.keys.map((k, i) => [k, decodeParam(m[i + 1])]));
     return { route, params };
   }
   return null;

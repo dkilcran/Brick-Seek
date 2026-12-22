@@ -104,6 +104,22 @@ test('validation and error statuses', async () => {
   assert.equal((await get('/api/stub/search?q=x')).status, 501);
 });
 
+test('malformed URLs get a 400 and leave the server running', async () => {
+  assert.equal((await get('/api/walmart/products/%E0%A4%A')).status, 400);
+  const { request } = await import('node:http');
+  const status = await new Promise((resolve, reject) => {
+    request({ port: server.address().port, path: '//' }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject).end();
+  });
+  assert.equal(status, 400);
+  assert.equal((await get('/api/health')).status, 200);
+});
+
+test('a missing file is a 404; other paths open the app', async () => {
+  assert.equal((await fetch(`${base}/nope.js`)).status, 404);
+  assert.equal((await fetch(`${base}/favicon.svg`)).headers.get('content-type'), 'image/svg+xml');
+  assert.match(await (await fetch(`${base}/deals`)).text(), /<main id="app"/);
+});
+
 test('serves the SPA', async () => {
   const res = await fetch(`${base}/`);
   assert.equal(res.status, 200);

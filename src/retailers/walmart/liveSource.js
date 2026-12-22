@@ -47,10 +47,10 @@ function specialOfferOf(item) {
   return null;
 }
 
-/** Walmart's stock text ("Available", "Not available", ...) as true / false / null (unknown). */
+/** Walmart's stock text ("Available", "Limited supply", "Last few items", "Not available") as true / false / null (unknown). */
 function inStock(stock) {
   if (!stock) return null;
-  return /^available$/i.test(stock) ? true : /not available/i.test(stock) ? false : null;
+  return /not available/i.test(stock) ? false : /^available$|limited|few/i.test(stock) ? true : null;
 }
 
 const wasPriceOf = (item) => {
@@ -110,12 +110,12 @@ export class WalmartLiveSource {
     const c = this.calls.get(minute) ?? { calls: 0, rateLimited: 0, refused: 0 };
     c.calls += 1;
     if (status === 429) c.rateLimited += 1;
-    else if (status === 400) c.refused += 1;
+    else if (status === 400 || status === 403) c.refused += 1;
     this.calls.set(minute, c);
     for (const m of this.calls.keys()) if (m < minute - 60) this.calls.delete(m);
   }
 
-  /** Walmart requests in the last hour: total, answered 429 (rate limited), and 400 (refused). */
+  /** Walmart requests in the last hour: total, answered 429 (rate limited), and 400 or 403 (refused). */
   apiStats() {
     const out = { calls: 0, rateLimited: 0, refused: 0, refusedIdsSkipped: this.refusedCounts() };
     for (const c of this.calls?.values() ?? []) for (const k of ['calls', 'rateLimited', 'refused']) out[k] += c[k];
@@ -310,7 +310,7 @@ export class WalmartLiveSource {
       const data = await this.request('/items', { ids: ids.join(','), ...params }, { cache: false });
       return data?.items ?? [];
     } catch (err) {
-      if (!/\b400\b/.test(err.message) || !/not found|excluded/i.test(err.message)) throw err;
+      if (!/^Walmart API 400\b/.test(err.message) || !/not found|excluded/i.test(err.message)) throw err;
       if (ids.length === 1) {
         for (const scope of /excluded/i.test(err.message) ? ['online', 'store'] : [scopes.at(-1)]) {
           this.refused(scope).add(ids[0]);

@@ -1,9 +1,32 @@
 # To do
 
-## Handoff (updated Dec 21, 2026): read this first in a new session
+## Handoff (updated Dec 22, 2026): read this first in a new session
 
 Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 (schedule, settings, deal-label rules) and the code.
+
+**Dec 22, the rebuild and a full code review:**
+
+- **The rebuild is running again** (resumed 7:52am). At 11:02am: 26,193
+  searches, 58,448 found, 17,065 queued and shrinking (~1,800 searches an
+  hour), nearly all brand searches in Food and Seasonal. From 8:31pm Dec 21 to
+  11:02am, ~11,700 searches found 319 more items. **The owner decided to let it
+  finish, brand searches included;** don't cap or remove them unasked. Tier 3
+  lookups are paused until it's done (0 on Dec 21 and 22).
+- **Check-in set for Wed Dec 23, 8:10am** (wakes the Dec 1 session): did it
+  finish, what it added, did lookups resume; then ask the owner: keep brand
+  searches, cap them at 5 brands per $1 band, or drop them.
+- **12-item coverage test, done:** the in-store search finds none of the 12
+  Home/Sports items; all 4 daily stores answer "Not available" for all 12. So
+  Home, Sports & Outdoors and Auto & Tires stay out of new listings.
+- **Nightly new listings Dec 22:** 72 pages, 35 lookups, 17 added, 0 dropped
+  for another department (169 before the shop-page fix), 10 minutes.
+- **Fixed in the review:** a request for `//` crashed the server; a new ZIP
+  typed on a product page was ignored; In Store Deals filters also matched the
+  online deal (28 of 184 "Clearance" cards weren't clearance in the store);
+  product pages missed "Store only" / "Sold out online" on tier 3 items;
+  marketplace prices got into the price history; product photos were cut off.
+  The review's suggestions are under "Open options".
 
 **Dec 21 check-in (8:15pm), the first rebuild with the Dec 16 search redesign:**
 
@@ -37,9 +60,6 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 - **Health:** checks done 7:47am (8 stores), 0 rate-limited, 53,363 on the
   list, refused per store 573: 156, 4590: 122 (none at 96), DB 305 MB / 153
   free.
-- **12-item coverage test** (Home and Sports recent store listings left out
-  of new listings): waits for the rebuild; `/debug/tier3?ids=...&building=1`
-  checks the rebuild in progress.
 
 State on Dec 14:
 
@@ -126,6 +146,23 @@ State on Dec 14:
   Render to turn on the tracking links and the disclosure.
 
 ## Open options (not started)
+
+From the Dec 22 review, waiting for the owner's pick:
+
+- **Rebuild and tier 3 lookups take turns**, so a long rebuild doesn't pause
+  the lookups for days (store prices expire after 14).
+- **Postpone a search that keeps failing** instead of retrying it forever, and
+  keep the last few errors in `/store-check` (now cleared by the next success).
+- **Show the saved deal list while a new one is built** (first visit after a
+  while: 5.5 s, then 0.5 s).
+- **Unconfirmed store deals**: 945 of 2,408 near 64081; a "confirmed only"
+  filter, or rank them lower.
+- **"Price drop" and "Lowest price ever" on In Store Deals** are about the
+  online price; hide them there or work them out from store prices.
+- **Pages:** remember the filters behind "← All Deals"; a Search link in the
+  top bar; collapsed filters on phones; dates as "Dec 22".
+
+Earlier:
 
 - **ZIP as a store limiter** in the top bar (deal pages limited to stores near
   it), noted Nov 5 as "at some point".
