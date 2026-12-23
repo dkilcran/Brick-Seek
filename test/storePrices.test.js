@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PriceTracker } from '../src/lib/priceTracker.js';
+import { localDay } from '../src/lib/scanSchedule.js';
 import { StorePrices } from '../src/retailers/walmart/storePrices.js';
 
 test('price history only grows when something changes; current prices still show the latest check', () => {
@@ -89,10 +90,53 @@ test('markdowns are measured against the highest valid store price, not the medi
   const db = new StorePrices(new PriceTracker().db);
   const day = '2026-11-04';
   const at = (store, price) => db.recordStorePrices('walmart', store, [{ itemId: '1', price, seller: 'Walmart.com', inStock: true }], day);
-  at('A', 5); at('B', 5); at('C', 5); at('D', 10);
+  at('A', 5); at('B', 6); at('C', 7); at('D', 7); at('E', 10);
   db.refreshMarkdowns('walmart', { now: Date.parse('2026-11-04T12:00:00Z') });
-  const rows = db.markdownRows('walmart', ['A', 'B', 'C', 'D']).map((r) => [r.store_id, r.kind, r.ref_price]).sort();
-  assert.deepEqual(rows, [['A', 'markdown', 10], ['B', 'markdown', 10], ['C', 'markdown', 10]], 'half off the highest store price');
+  const rows = db.markdownRows('walmart', ['A', 'B', 'C', 'D', 'E']).map((r) => [r.store_id, r.kind, r.ref_price]).sort();
+  assert.deepEqual(rows, [['A', 'markdown', 10], ['B', 'markdown', 10]], 'against $10; $7 is what most others charge or less');
+});
+
+test('a price most other stores already charge is no Markdown or drop, unless they dropped to it too or charge more', () => {
+  const db = new StorePrices(new PriceTracker().db);
+  const now = Date.parse('2026-12-20T18:00:00Z');
+  const save = (store, itemId, days, extra = {}) => {
+    for (const [date, price] of Object.entries(days)) {
+      db.recordStorePrices('walmart', store, [{ itemId, price, seller: 'Walmart.com', inStock: true, ...extra }], `2026-12-${date}`);
+    }
+  };
+  const drop = { 12: 9, 17: 2 };
+  save('A', 'blip', drop); // A alone was at $9: the others had $2 all along
+  for (const s of ['B', 'C', 'D']) save(s, 'blip', { 10: 2, 18: 2 });
+  for (const s of ['A', 'B', 'C']) save(s, 'everywhere', drop); // all dropped but one
+  save('D', 'everywhere', { 10: 2 });
+  save('A', 'cheaper', drop); // most others charge more
+  save('B', 'cheaper', { 10: 2 });
+  for (const s of ['C', 'D']) save(s, 'cheaper', { 10: 9 });
+  save('A', 'firstSeen', drop); // the others were first checked after the drop
+  for (const s of ['B', 'C', 'D']) save(s, 'firstSeen', { 18: 2 });
+  const rollback = { wasPrice: 10, rollback: true }; // Walmart's own offer stays a deal, without the drop
+  save('A', 'offer', drop, rollback);
+  for (const s of ['B', 'C']) save(s, 'offer', { 10: 2 }, rollback);
+  db.refreshMarkdowns('walmart', { now });
+  const at = (store) => db.markdownRows('walmart', [store]).map((r) => `${r.item_id} ${r.kind}${r.usual ? ' usual' : ''}`).sort();
+  assert.deepEqual(at('A'), ['cheaper markdown', 'everywhere markdown', 'firstSeen markdown', 'offer rollback usual']);
+});
+
+test('since when a store has its price: kept while the price stays, worked out from the change log for older databases', () => {
+  const tracker = new PriceTracker();
+  const db = new StorePrices(tracker.db);
+  const day = (ago) => localDay(Date.now() - ago * 86400000);
+  const save = (itemId, price, ago, inStock = true) => db.recordStorePrices('walmart', '573', [{ itemId, price, seller: 'Walmart.com', inStock }], day(ago));
+  const since = () => Object.fromEntries(tracker.db.prepare('SELECT item_id, price_since FROM store_latest').all().map((r) => [r.item_id, r.price_since]));
+  save('same', 5, 9); save('same', 5, 2, false);
+  save('changed', 5, 9); save('changed', 4, 6); save('changed', 4, 1);
+  save('logGone', 5, 9);
+  tracker.db.exec("DELETE FROM store_prices WHERE item_id = 'logGone'"); // as after PRICE_DAYS days
+  const expected = { same: day(9), changed: day(6), logGone: day(9) };
+  assert.deepEqual(since(), expected);
+  tracker.db.exec('ALTER TABLE store_latest DROP COLUMN price_since');
+  new StorePrices(tracker.db);
+  assert.deepEqual(since(), { ...expected, logGone: day(15) });
 });
 
 test('valid store prices: none above the list price, and Walmart\'s online price caps the reference', () => {

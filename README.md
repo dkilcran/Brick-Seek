@@ -67,7 +67,7 @@ Each card's best deal line gets a score (`src/lib/allDeals.js`):
 | --- | --- |
 | % off the reference price | 0.35 |
 | Dollars off (log scale, $1,000 off = full) | 0.20 |
-| Price drop (33% = full). Online: since the last recorded day. In store: since that store's previous price, if seen in the last 14 days | 0.15 |
+| Price drop (33% = full). Online: since the last recorded day. In store: since that store's previous price, if seen in the last 14 days and most other stores didn't already charge the new one | 0.15 |
 | At the lowest price recorded. Online: needs 7+ days of history. In store: a price that has dropped, and none lower seen there | 0.10 |
 | Deal kind: Clearance 1, Rollback / Reduced Price 0.6, Markdown 0.5 | 0.10 |
 

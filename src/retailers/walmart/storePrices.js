@@ -9,7 +9,7 @@ export const PRICE_DAYS = 14; // store prices older than this aren't shown, and 
 /** A store price at least this far below the item's highest valid store price is a Markdown. */
 const MARKDOWN_GAP = 0.1;
 /** Bump when the labeling rules change, so startup rebuilds store_markdowns with them. */
-const MARKDOWN_RULES = '5';
+const MARKDOWN_RULES = '6';
 const VERIFIED_DAYS = 7; // how long a walmart.com pickup check stands in for the store lookup
 const REFUSED_DAYS = 30; // how long an id Walmart's /items refused is skipped before it's tried again
 /** SQL test of lower(seller): Walmart itself sells it. */
@@ -51,7 +51,8 @@ export class StorePrices {
         retailer TEXT NOT NULL, store_id TEXT NOT NULL, item_id TEXT NOT NULL, date TEXT NOT NULL,
         price REAL, was_price REAL, in_stock INTEGER, seller TEXT, clearance INTEGER, rollback INTEGER, confirmed INTEGER,
         verified_on TEXT, verified_pickup INTEGER, verified_aisle TEXT, -- walmart.com's pickup (and aisle) at this store (SerpApi), when checked
-        prev_price REAL, prev_date TEXT, -- the price before its last change, and when that was seen
+        prev_price REAL, prev_date TEXT, -- the price before its last change, and when that was last seen
+        price_since TEXT, -- the first day the current price was seen (or later: see backfillPriceSince)
         low_price REAL, -- the lowest Walmart-sold price seen at this store (null until the next check: see lowSoFar)
         PRIMARY KEY (retailer, store_id, item_id)
       ) WITHOUT ROWID;
@@ -85,6 +86,7 @@ export class StorePrices {
         ref_price REAL, -- what the discount is measured against
         was_price REAL, in_stock INTEGER, confirmed INTEGER,
         kind TEXT NOT NULL, -- clearance | rollback | reduced | offer (rollback or reduced) | markdown
+        usual INTEGER, -- 1: a drop here, but to what most other stores already charged
         PRIMARY KEY (retailer, store_id, item_id)
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS store_markdowns_by_item ON store_markdowns (retailer, item_id);
@@ -97,8 +99,13 @@ export class StorePrices {
       ) WITHOUT ROWID;
     `);
     // Added Dec 2026: databases made before get the columns.
-    for (const [table, column, type] of [['store_items', 'online_offer_type', 'TEXT'], ['store_latest', 'low_price', 'REAL']]) {
-      if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    for (const [table, column, type] of [['store_items', 'online_offer_type', 'TEXT'], ['store_latest', 'low_price', 'REAL'],
+      ['store_markdowns', 'usual', 'INTEGER'], ['store_latest', 'price_since', 'TEXT']]) {
+      if (db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) continue;
+      transaction(db, () => {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+        if (column === 'price_since') this.backfillPriceSince();
+      });
     }
     const priceCols = '(retailer, store_id, item_id, date, price, was_price, in_stock, seller, clearance, rollback, confirmed)';
     const priceUpdates = (table, { inStock = 'excluded.in_stock', confirmed = 'excluded.confirmed' } = {}) => `price = excluded.price,
@@ -114,10 +121,11 @@ export class StorePrices {
     const changed = 'excluded.price IS NOT NULL AND store_latest.price IS NOT NULL AND excluded.price <> store_latest.price';
     // The lowest price so far: the saved one, else (a new row, or one from before low_price) the lower of its last two prices.
     const lowSoFar = `COALESCE(store_latest.low_price, MIN(COALESCE(store_latest.price, store_latest.prev_price), COALESCE(store_latest.prev_price, store_latest.price)))`;
-    this.upsertLatest = db.prepare(`INSERT INTO store_latest ${priceCols} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    this.upsertLatest = db.prepare(`INSERT INTO store_latest ${priceCols.replace(')', ', price_since)')} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?4)
       ON CONFLICT (retailer, store_id, item_id) DO UPDATE SET date = excluded.date,
         prev_price = CASE WHEN ${changed} THEN store_latest.price ELSE store_latest.prev_price END,
         prev_date = CASE WHEN ${changed} THEN store_latest.date ELSE store_latest.prev_date END,
+        price_since = CASE WHEN excluded.price IS NOT NULL AND excluded.price IS NOT store_latest.price THEN excluded.date ELSE store_latest.price_since END,
         low_price = CASE WHEN excluded.price > 0 AND lower(excluded.seller) ${SOLD_BY_WALMART}
           THEN MIN(excluded.price, COALESCE(${lowSoFar}, excluded.price)) ELSE ${lowSoFar} END,
         ${priceUpdates('store_latest', {
@@ -306,6 +314,18 @@ export class StorePrices {
 
   // ---- deal labels -----------------------------------------------------------
 
+  /**
+   * price_since for prices saved before the column: the oldest entry with that
+   * price still in the change log since its last change (a later stock change can
+   * make it too late), or, with none left, before the log's PRICE_DAYS days.
+   */
+  backfillPriceSince() {
+    this.db.prepare(`UPDATE store_latest SET price_since = COALESCE((
+      SELECT MIN(p.date) FROM store_prices p WHERE p.retailer = store_latest.retailer AND p.store_id = store_latest.store_id
+        AND p.item_id = store_latest.item_id AND p.date > COALESCE(store_latest.prev_date, '') AND p.price = store_latest.price), ?)`)
+      .run(dayBefore(Date.now(), PRICE_DAYS + 1));
+  }
+
   /** Rebuild store_markdowns at startup if it's empty but prices exist, or the labeling rules changed. */
   ensureMarkdowns(retailer) {
     const has = this.db.prepare('SELECT 1 FROM store_markdowns WHERE retailer = ? LIMIT 1').get(retailer);
@@ -327,7 +347,8 @@ export class StorePrices {
    *    price before its last change within `days`), where a price above the
    *    item's list price (msrp or highest was-price) isn't valid, and the
    *    reference is capped at Walmart's own online price. The discount is
-   *    measured against that reference.
+   *    measured against that reference. Not when most other stores already
+   *    charge that price or less, unless they dropped to it too.
    * A store price above Walmart's own online price gets no label at all
    * (buying online is cheaper), and a was-price alone isn't a deal (Walmart
    * shows reference prices on items with no offer). About 1s at 800k prices;
@@ -343,7 +364,7 @@ export class StorePrices {
       : 'SELECT NULL item_id, NULL offer WHERE 0';
     transaction(this.db, () => {
       this.db.prepare('DELETE FROM store_markdowns WHERE retailer = ?').run(retailer);
-      this.db.prepare(`INSERT INTO store_markdowns (retailer, store_id, item_id, date, price, ref_price, was_price, in_stock, confirmed, kind)
+      this.db.prepare(`INSERT INTO store_markdowns (retailer, store_id, item_id, date, price, ref_price, was_price, in_stock, confirmed, kind, usual)
         WITH
         -- Each item's price spread over all saved prices, read in index order (no
         -- sort): a cheap superset of the items whose current Walmart prices differ
@@ -369,7 +390,7 @@ export class StorePrices {
         -- Rows that could get a label (before the online-price checks).
         cand AS (
           SELECT c.store_id, c.item_id, c.date, c.price, c.was_price, c.in_stock, c.clearance, c.rollback, c.confirmed, o.offer, t.high top_high,
-            CASE WHEN c.prev_date >= :since AND c.prev_price > c.price THEN c.prev_price END prev
+            CASE WHEN c.prev_date >= :since AND c.prev_price > c.price THEN c.prev_price END prev, c.prev_date
           FROM store_latest c LEFT JOIN top t ON t.item_id = c.item_id LEFT JOIN offers o ON o.item_id = c.item_id
           WHERE c.retailer = :retailer AND c.date >= :since AND c.price > 0 AND lower(c.seller) ${SOLD_BY_WALMART}
             AND (c.clearance = 1 OR ((o.offer IS NOT NULL OR c.rollback = 1) AND c.was_price > c.price) OR c.price <= t.high * (1 - :gap)
@@ -395,7 +416,21 @@ export class StorePrices {
               WHEN offer IS NOT NULL AND was_price > price THEN offer
               WHEN price <= high * (1 - :gap) THEN 'markdown'
             END kind
-          FROM reffed)
+          FROM reffed),
+        -- Is a Markdown or a price drop just what most other stores already
+        -- charge? For: stores at that price or less without a recent drop,
+        -- seen there before this store's drop. Against: stores that charge
+        -- more or dropped too. Stores first seen after the drop don't count.
+        judged AS MATERIALIZED (
+          SELECT l.*, CASE WHEN kind = 'markdown' OR prev IS NOT NULL THEN COALESCE((
+            SELECT SUM(CASE
+              WHEN o.price > l.price OR (o.prev_date >= :since AND o.prev_price > o.price) THEN -1
+              WHEN l.prev IS NULL OR o.price_since <= l.prev_date THEN 1
+              ELSE 0 END)
+            FROM store_latest o INDEXED BY store_latest_by_item_price
+            WHERE o.retailer = :retailer AND o.item_id = l.item_id AND o.store_id <> l.store_id
+              AND o.price > 0 AND o.date >= :since AND lower(o.seller) ${SOLD_BY_WALMART}), 0) > 0 END usual
+          FROM labeled l WHERE kind IS NOT NULL)
         SELECT :retailer, store_id, item_id, date, price,
           -- What the discount is measured against: Walmart's was-price for its own
           -- offers, else (and for Markdowns) the highest valid store price.
@@ -403,8 +438,8 @@ export class StorePrices {
             WHEN kind <> 'markdown' AND was_price > price THEN was_price
             WHEN high > price THEN high
           END,
-          CASE WHEN was_price > price THEN was_price END, in_stock, confirmed, kind
-        FROM labeled WHERE kind IS NOT NULL`)
+          CASE WHEN was_price > price THEN was_price END, in_stock, confirmed, kind, usual
+        FROM judged WHERE kind <> 'markdown' OR usual = 0`)
         .run({ retailer, since, gap, ...(tier2Run ? { run: tier2Run } : {}) });
     });
     this.markdownVersion += 1;

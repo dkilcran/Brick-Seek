@@ -35,6 +35,13 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
   `store_latest.low_price`: the lowest seen since Dec 22, or of the last two
   prices before that); "←" on a product page keeps the list's filters; Search
   in the top bar; filters fold up on phones; dates as "Dec 22".
+- **Dec 23, Markdowns and price drops compared with the other stores** (owner's
+  call, after a $1.94 cookie cup topped In Store Deals as "Dropped 80%"): a
+  price most other stores already charge is no Markdown and no drop, unless
+  they dropped to it too or charge more (`judged` in `refreshMarkdowns`,
+  `store_latest.price_since`). Replaces the Nov 4 rule in one case: three
+  stores at $5 and one at $10 were three Markdowns, now none. The reference
+  is still the highest valid store price.
 
 **Dec 21 check-in (8:15pm), the first rebuild with the Dec 16 search redesign:**
 

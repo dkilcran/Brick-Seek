@@ -133,6 +133,11 @@ Each store price gets at most one label, in this order:
    list price (Walmart's MSRP, or the highest was-price at any store) isn't
    valid, and Walmart's own online price caps the reference.
 
+A price that most other stores already charge (or less) isn't a Markdown, and a
+drop to it doesn't count as a price drop. Stores that dropped to it in the last
+14 days too, or charge more, speak for the deal; stores first checked after the
+drop don't count. Walmart's own offers (1-3) stay deals and only lose the drop.
+
 A store price above Walmart's own online price gets no label: it's cheaper
 online. Walmart's online price comes from the daily searches (Walmart-sold
 items only) and, for deal items the searches missed, a daily online lookup

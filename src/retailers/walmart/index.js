@@ -45,14 +45,15 @@ function onlineStatus(info, listedType = null) {
 
 /**
  * A store deal's price history badges (a markdownRows row): the drop since the
- * store's previous price, when that was seen in the last PRICE_DAYS days, and
+ * store's previous price, when that was seen in the last PRICE_DAYS days and
+ * most other stores didn't already charge the new one (see refreshMarkdowns), and
  * whether a price that has dropped is the lowest seen there. None for a price
  * the store didn't confirm (it's Walmart.com's).
  */
 function storeSignals(r) {
   if (r.confirmed === 0 || !(r.prev_price > r.price)) return { dropPercent: 0, atLowest: false };
   const recent = r.prev_date >= localDay(Date.now() - PRICE_DAYS * 86400000);
-  return { dropPercent: recent ? discount(r.price, r.prev_price).percentOff : 0, atLowest: r.low_price == null || r.low_price >= r.price };
+  return { dropPercent: recent && !r.usual ? discount(r.price, r.prev_price).percentOff : 0, atLowest: r.low_price == null || r.low_price >= r.price };
 }
 
 export class WalmartAdapter extends RetailerAdapter {
