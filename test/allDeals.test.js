@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { filterCards, sortCards, discount, priceSignals } from '../src/lib/allDeals.js';
 import { PriceTracker } from '../src/lib/priceTracker.js';
+import { localDay } from '../src/lib/scanSchedule.js';
 import { StorePrices } from '../src/retailers/walmart/storePrices.js';
 import { TierStore } from '../src/retailers/walmart/tierLists.js';
 import { WalmartAdapter } from '../src/retailers/walmart/index.js';
@@ -15,7 +16,7 @@ const cards = [
   // Store only (not sold online), a Markdown
   { product: { id: 'shelf', name: 'Lamp', category: 'Home' }, online: null, store: line('markdown', 6, 10), soldOnline: false, soldInStores: true },
   // In stores with only an online deal
-  { product: { id: 'roll', name: 'Mixer', category: 'Home' }, online: line('rollback', 98, 110), store: null, soldOnline: true, soldInStores: true, dropPercent: 12, atLowest: true },
+  { product: { id: 'roll', name: 'Mixer', category: 'Home' }, online: { ...line('rollback', 98, 110), dropPercent: 12, atLowest: true }, store: null, soldOnline: true, soldInStores: true },
 ];
 const ids = (list) => list.map((c) => c.product.id);
 
@@ -44,6 +45,13 @@ test('badge filter, text, category, price range and minimum discount', () => {
   assert.deepEqual(ids(filterCards(cards, { minPrice: 40, maxPrice: 100 })), ['web', 'roll']);
   // best % off: both 44 (store), web 38, shelf 40, roll 11
   assert.deepEqual(ids(filterCards(cards, { minDiscount: 40 })), ['both', 'shelf']);
+});
+
+test('price drops and lowest prices belong to a deal line: In Store Deals look at the store\'s', () => {
+  const both = { product: { id: 'x', name: 'Mug' }, online: { ...line('rollback', 5, 9), dropPercent: 40, atLowest: true }, store: { ...line('markdown', 6, 9), dropPercent: 10, atLowest: false } };
+  const pick = (f) => filterCards([both], f);
+  assert.deepEqual([pick({ where: ['stores'], labels: ['drop'] }).length, pick({ where: ['stores'], labels: ['lowest'] }).length], [1, 0]);
+  assert.deepEqual([pick({ where: ['stores'] })[0].dropPercent, pick({})[0].dropPercent], [10, 40], 'what the sort and score use');
 });
 
 test('sorting uses each card\'s best deal', () => {
@@ -85,7 +93,7 @@ test('Walmart builds cards from the online lookups and store deals', async () =>
   for (let d = 1; d <= 7; d++) tracker.record('walmart', 'rb', 24, new Date(Date.now() - d * 86400000));
   adapter.cardCache.clear();
   const rb = (await adapter.allDealCards()).find((c) => c.product.id === 'rb');
-  assert.deepEqual([rb.dropPercent, rb.atLowest], [17, true]);
+  assert.deepEqual([rb.online.dropPercent, rb.online.atLowest], [17, true]);
   // Rollback online with no Walmart.com was-price: not an online deal.
   tiers.insertItem.run('walmart', 2, 'r2', 'flat', 'Home', 'rollback');
   tiers.saveProduct('r2', { id: 'flat', name: 'Soda', price: 91.54, category: 'Home' });
@@ -95,7 +103,8 @@ test('Walmart builds cards from the online lookups and store deals', async () =>
   assert.equal(adapter.onlineDeal('flat'), null);
   // A store deal with no online lookup yet isn't called store-only.
   db.recordStorePrices('walmart', '573', [{ itemId: 'shelf', title: 'Lamp', price: 3, clearance: true, seller: 'Walmart.com', inStock: true }], day);
-  db.refreshMarkdowns('walmart'); // new store deals: the cards are rebuilt
+  db.refreshMarkdowns('walmart'); // new store deals
+  adapter.cardCache.clear();
   let shelf = (await adapter.allDealCards()).find((c) => c.product.id === 'shelf');
   assert.equal(shelf.soldOnline, true);
   db.saveOnlineLookup('walmart', 'shelf', { isWalmart: true, price: 5, onlineOnly: false, offerType: 'STORE_ONLY', availableOnline: false }, day);
@@ -113,6 +122,15 @@ test('Walmart builds cards from the online lookups and store deals', async () =>
   adapter.cardCache.clear();
   assert.equal((await adapter.allDealCards()).some((c) => c.product.id === 'clr'), false, 'sold out online with no store deal: no card');
 
+  // The lookup gave no offer type (Walmart.com doesn't know the item): today's list says how it's sold.
+  tiers.insertItem.run('walmart', 1, 'r1', 'shrimp', 'Food', null);
+  tiers.saveProduct('r2', { id: 'shrimp', name: 'Shrimp', price: 7, category: 'Home', offerType: 'STORE_ONLY' });
+  db.saveOnlineLookup('walmart', 'shrimp', undefined, day);
+  db.recordStorePrices('walmart', '573', [{ itemId: 'shrimp', title: 'Shrimp', price: 7, clearance: true, seller: 'Walmart.com', inStock: true }], day);
+  db.refreshMarkdowns('walmart');
+  adapter.cardCache.clear();
+  assert.equal((await adapter.allDealCards()).find((c) => c.product.id === 'shrimp').soldOnline, false);
+
   // Card sets are kept per ZIP.
   const source = { stores: async () => [{ retailer: 'walmart', id: '573', name: 'Lee' }] };
   adapter.source = source;
@@ -120,6 +138,52 @@ test('Walmart builds cards from the online lookups and store deals', async () =>
   const all = await adapter.allDealCards();
   assert.equal(await adapter.allDealCards({ zip: '64081' }), near, 'reused');
   assert.equal(await adapter.allDealCards(), all);
+});
+
+test('visitors get the kept cards at once while new ones are built; long-outdated ones aren\'t shown', async () => {
+  const tracker = new PriceTracker();
+  const db = new StorePrices(tracker.db);
+  const adapter = new WalmartAdapter({
+    source: {}, mode: 'live', tracker, storeData: db, tierStore: new TierStore(db),
+    loadStoreConfig: () => ({ config: { stores: [{ id: '573', label: 'Lee' }], departments: [] }, errors: [] }),
+  });
+  const deal = (id) => {
+    db.recordStorePrices('walmart', '573', [{ itemId: id, title: id, price: 3, clearance: true, seller: 'Walmart.com', inStock: true }]);
+    db.refreshMarkdowns('walmart');
+  };
+  const count = async () => (await adapter.allDealCards()).length;
+  deal('1');
+  assert.deepEqual(await Promise.all([count(), count()]), [1, 1]);
+  deal('2');
+  assert.equal(await count(), 1, 'the kept cards, without waiting');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await count(), 2, 'built in the background');
+  deal('3');
+  adapter.cardCache.get('').at -= 2 * 3600000;
+  assert.equal(await count(), 3, 'over an hour old, from before other deals: built first');
+});
+
+test('store price drops: against that store\'s previous price, not for unconfirmed prices', async () => {
+  const tracker = new PriceTracker();
+  const db = new StorePrices(tracker.db);
+  const adapter = new WalmartAdapter({ source: {}, mode: 'live', tracker, storeData: db, tierStore: new TierStore(db),
+    loadStoreConfig: () => ({ config: { stores: [{ id: '573', label: 'Lee' }], departments: [] }, errors: [] }) });
+  const day = (ago) => localDay(Date.now() - ago * 86400000);
+  const row = (itemId, price, extra = {}) => ({ itemId, title: itemId, price, wasPrice: 20, rollback: true, seller: 'Walmart.com', inStock: true, ...extra });
+  const prices = { drop: [10, 8], bounce: [5, 10, 8], flat: [8, 8], old: [10, 8, 8], echo: [10, 8] };
+  const ago = { old: [20, 13, 1] };
+  for (const [id, list] of Object.entries(prices)) {
+    list.forEach((price, i) => db.recordStorePrices('walmart', '573', [row(id, price, { confirmed: id !== 'echo' })], day(ago[id]?.[i] ?? list.length - 1 - i)));
+  }
+  db.refreshMarkdowns('walmart');
+  const cards = Object.fromEntries((await adapter.allDealCards()).map((c) => [c.product.id, [c.store.dropPercent, c.store.atLowest]]));
+  assert.deepEqual(cards, {
+    drop: [20, true],
+    bounce: [20, false], // was $5 there before
+    flat: [0, false], // never dropped
+    old: [0, true], // the higher price was last seen over 14 days ago
+    echo: [0, false],
+  });
 });
 
 test('price signals: the drop since the last recorded price, and lowest-ever after a week of history', () => {

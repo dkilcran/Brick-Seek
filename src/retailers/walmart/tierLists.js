@@ -25,6 +25,7 @@ import { isWalmartSeller } from './liveSource.js';
 
 export const PAGE = 25;
 export const CAP = 1000; // Walmart: "Start should be less than 1000"
+const TRIES_IN_A_ROW = 3; // a failing search is tried this often before others get their turn
 const FIRST_BANDS = [[0, 5], [5, 10], [10, 20], [20, 50], [50, 100], [100, 200], [200, 500], [500, 100000]];
 
 /**
@@ -78,7 +79,8 @@ export class TierStore {
         hi         INTEGER,
         sort       TEXT,            -- null, 'ascending' or 'descending' (price)
         start      INTEGER NOT NULL,
-        category   TEXT             -- limit the search to this Walmart (sub)category id
+        category   TEXT,            -- limit the search to this Walmart (sub)category id
+        failures   INTEGER NOT NULL DEFAULT 0 -- times it failed so far (see noteFailure)
       );
       CREATE INDEX IF NOT EXISTS search_queue_by_run ON search_queue (retailer, run, id);
       CREATE TABLE IF NOT EXISTS tier_items (
@@ -108,6 +110,10 @@ export class TierStore {
         PRIMARY KEY (retailer, item_id)
       ) WITHOUT ROWID;
     `);
+    // Added Dec 2026: databases made before get the column.
+    if (!this.db.prepare('PRAGMA table_info(search_queue)').all().some((c) => c.name === 'failures')) {
+      this.db.exec('ALTER TABLE search_queue ADD COLUMN failures INTEGER NOT NULL DEFAULT 0');
+    }
     this.insertJob = this.db.prepare(`INSERT INTO search_queue
       (retailer, run, tier, department, query, filters, lo, hi, sort, start, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     this.insertItem = this.db.prepare(`INSERT OR IGNORE INTO tier_items (retailer, tier, run, item_id, department, offer) VALUES (?, ?, ?, ?, ?, ?)`);
@@ -178,6 +184,27 @@ export class TierStore {
   }
 
   /**
+   * Count a failed try of a search. After every TRIES_IN_A_ROW it goes to the
+   * back of the queue, so the other searches go on meanwhile.
+   * @returns {object} the job as it's queued now (id, failures)
+   */
+  noteFailure(job) {
+    const failures = job.failures + 1;
+    return transaction(this.db, () => {
+      this.db.prepare('UPDATE search_queue SET failures = ? WHERE id = ?').run(failures, job.id);
+      if (failures % TRIES_IN_A_ROW) return { ...job, failures };
+      const cols = 'retailer, run, tier, department, query, filters, lo, hi, sort, start, category, failures';
+      const { lastInsertRowid } = this.db.prepare(`INSERT INTO search_queue (${cols}) SELECT ${cols} FROM search_queue WHERE id = ?`).run(job.id);
+      this.dropJob(job);
+      return { ...job, id: lastInsertRowid, failures };
+    });
+  }
+
+  dropJob(job) {
+    this.db.prepare('DELETE FROM search_queue WHERE id = ?').run(job.id);
+  }
+
+  /**
    * Run one search job: save what it found, then queue follow-ups (more
    * pages, or narrower searches when there are more than 1,000 results).
    * @param {{ searchPage }} source  WalmartLiveSource
@@ -193,7 +220,7 @@ export class TierStore {
     } catch (err) {
       // A bad page (or Walmart refusing a sort or the words) skips just this job; rate limits are retried by the client.
       if (!refusedSearch(err)) throw err;
-      this.db.prepare('DELETE FROM search_queue WHERE id = ?').run(job.id);
+      this.dropJob(job);
       return { found: 0, total: 0, skipped: err.message.slice(0, 120) };
     }
     const { total } = result;
@@ -214,7 +241,7 @@ export class TierStore {
       const exhausted = job.tier === 3 && added === 0 && newlySetAside === 0;
       if (job.start === 1) this.planFollowUps(run, job, total, { childrenOf, brands: result.brands ?? [] });
       else if (exhausted) this.dropLaterPages(run, job);
-      this.db.prepare('DELETE FROM search_queue WHERE id = ?').run(job.id);
+      this.dropJob(job);
     });
     return { found: products.length, added, setAside: newlySetAside, total };
   }

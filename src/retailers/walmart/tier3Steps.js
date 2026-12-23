@@ -161,7 +161,7 @@ export const tier3Steps = {
     }
     const job = this.tiers.nextJob(run);
     if (job) {
-      await this.tiers.runJob(run, job, this.source, { keep: this.keepProduct(config), childrenOf });
+      await this.runSearch(run, job, config, { keep: this.keepProduct(config), childrenOf });
       this.setMeta('tier3:searches', (this.meta('tier3:searches', run) ?? 0) + 1, run);
       return true;
     }

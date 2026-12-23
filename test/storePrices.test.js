@@ -275,6 +275,24 @@ test('a summary of refused ids: online, and at stores by store', () => {
   assert.equal(s.sample.find((r) => r.id === '13').title, 'Gift card');
 });
 
+test('the lowest price at a store: only Walmart-sold prices, also from before the column', () => {
+  const db = new StorePrices(new PriceTracker().db);
+  const save = (price, date, seller = 'Walmart.com') => db.recordStorePrices('walmart', '573', [{ itemId: '1', price, seller, inStock: true }], date);
+  const low = () => db.db.prepare('SELECT low_price FROM store_latest').get().low_price;
+  save(9, '2026-12-01');
+  assert.equal(low(), null, 'one price: nothing to compare yet');
+  save(7, '2026-12-02');
+  save(8, '2026-12-03');
+  assert.equal(low(), 7);
+  save(2, '2026-12-04', 'RugDirect');
+  save(null, '2026-12-05');
+  assert.equal(low(), 7);
+  // A row saved before the column: the lower of its last two prices counts.
+  db.db.exec('UPDATE store_latest SET low_price = NULL, price = 8, prev_price = 6');
+  save(8, '2026-12-06');
+  assert.equal(low(), 6);
+});
+
 test('prune forgets refusals past their 30 days', async () => {
   const db = new StorePrices(new PriceTracker().db);
   db.markRefused('walmart', '13', '2026-11-20', 'store:573');

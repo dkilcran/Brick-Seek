@@ -81,6 +81,37 @@ test('a search Walmart refuses for its words (403 "incorrect query string") is s
   assert.equal(tiers.queueSize('r'), 0);
 });
 
+test('a search that keeps failing goes behind the others, then is left out once a plain search works', async () => {
+  const day = makeDay({ start: '2026-11-02T10:30:00Z', catalog: CATALOG }); // 4:30am, the lists
+  const { searchPage } = day.source;
+  let down = false;
+  let tries = 0;
+  day.source.searchPage = async (q) => {
+    if (down) throw new Error('fetch failed');
+    if (q.filters.includes('special_offers:Clearance')) { tries += 1; throw new Error('Walmart API 500: oops'); }
+    return searchPage(q);
+  };
+  const step = () => day.checker.step().catch((err) => { day.checker.noteError(err.message); });
+  const run = '2026-11-02:t12';
+  for (let i = 0; i < 3; i++) await step();
+  assert.equal(day.tiers.nextJob(run).filters.at(-1), 'special_offers:Rollback', 'after 3 tries the next search runs');
+  await step();
+  for (let i = 0; i < 5; i++) await step();
+  down = true; // Walmart is down: the search isn't to blame, so it stays
+  await step();
+  await step();
+  assert.deepEqual([tries, day.tiers.queueSize(run)], [8, 1]);
+  down = false;
+  await step();
+  assert.equal(day.tiers.queueSize(run), 0, 'left out');
+  const { recentErrors } = day.checker.status();
+  assert.deepEqual(recentErrors.map((e) => [e.times, e.message.slice(0, 40)]), [
+    [8, 'Walmart API 500: oops'], [2, 'fetch failed'], [1, 'search left out after 11 tries (toys, To'],
+  ]);
+  await day.runUntilIdle();
+  assert.deepEqual([day.tiers.count(1), day.tiers.count(2)], [0, 2], 'the day goes on without it');
+});
+
 test('queueSummary: queued first pages by how they narrow, later pages, and departments', () => {
   const { tiers } = newStores();
   const job = { tier: 3, department: 'Food', query: 'food', filters: [], start: 1, category: '976759' };

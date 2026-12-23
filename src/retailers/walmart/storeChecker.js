@@ -35,6 +35,8 @@ import { FEED_COUNTS, addCounts } from './tierLists.js';
 const FEED_OFFERS = ['clearance', 'rollback', 'reduced']; // specialOffer values of Walmart's deal feeds
 const MAX_FEED_PAGES = 600; // safety cap per night over all feeds (about 60 pages measured)
 const REQUIRED = new Set(['lists', 'checks']);
+const MAX_SEARCH_FAILURES = 9; // then a search is left out, if Walmart answers others
+const ERRORS_KEPT = 10;
 
 export class StoreChecker {
   /**
@@ -240,12 +242,53 @@ export class StoreChecker {
     }
   }
 
+  /**
+   * Run one queued search. One that fails (other than refused outright, see
+   * tierLists refusedSearch) is tried 3 times, then again after the rest of
+   * the queue; after MAX_SEARCH_FAILURES it's left out of this build, unless
+   * a plain search fails too (then the problem is Walmart or the network).
+   * (Dec 21: one failing search was retried all day and nothing else ran.)
+   */
+  async runSearch(run, job, config, opts) {
+    try {
+      await this.tiers.runJob(run, job, this.source, opts);
+    } catch (err) {
+      const queued = this.tiers.noteFailure(job);
+      if (queued.failures < MAX_SEARCH_FAILURES) throw err;
+      try {
+        await this.source.searchPage({ query: 'milk', filters: config.baseFilters });
+      } catch {
+        throw err;
+      }
+      this.tiers.dropJob(queued);
+      const where = [job.query, job.department, job.lo != null ? `$${job.lo}-${job.hi}` : '', ...job.filters.filter((f) => f.startsWith('brand:')), job.sort, `from ${job.start}`];
+      this.noteError(`search left out after ${queued.failures} tries (${where.filter(Boolean).join(', ')}): ${err.message}`);
+    }
+  }
+
+  /** Add to the last few errors shown in /store-check; a repeat only counts up. Never throws. */
+  noteError(message) {
+    const at = this.now().toISOString();
+    const text = message.slice(0, 200);
+    console.warn(`store check: ${message}`);
+    try {
+      const errors = this.db.getMeta('check:errors') ?? [];
+      const last = errors.at(-1);
+      if (last?.message === text) Object.assign(last, { times: last.times + 1, lastAt: at });
+      else errors.push({ message: text, phase: this.state?.phase ?? null, times: 1, firstAt: at, lastAt: at });
+      this.db.setMeta('check:errors', errors.slice(-ERRORS_KEPT));
+    } catch (err) {
+      console.warn(`store check: could not save the error: ${err.message}`);
+    }
+    return { at, message: text };
+  }
+
   /** One search or feed page of the tier 1/2 lists; then the lists become current. */
   async listsStep(state, config) {
     const keep = this.keepProduct(config);
     const job = this.tiers.nextJob(state.listRun);
     if (job) {
-      await this.tiers.runJob(state.listRun, job, this.source, { keep });
+      await this.runSearch(state.listRun, job, config, { keep });
       this.state = { ...state, searches: state.searches + 1 };
       return true;
     }
@@ -350,8 +393,7 @@ export class StoreChecker {
           worked = await this.step();
           this.lastError = null;
         } catch (err) {
-          this.lastError = { at: this.now().toISOString(), message: err.message.slice(0, 200) };
-          console.warn(`store check: ${err.message}`);
+          this.lastError = this.noteError(err.message);
           await new Promise((r) => setTimeout(r, this.errorPauseMs));
           continue;
         }
@@ -414,7 +456,8 @@ export class StoreChecker {
       storePricesSaved: s.rows,
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
-      lastError: this.lastError,
+      lastError: this.lastError, // null once a step works again
+      recentErrors: this.db.getMeta('check:errors') ?? [],
       // Problems in the settings files stop the cycle until they're fixed.
       settingsErrors: errors?.length ? errors : null,
     };

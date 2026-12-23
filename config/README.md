@@ -143,4 +143,9 @@ offer); the page shows it as information only. Walmart's offers are measured
 against its was-price (or the highest store price when there's none);
 Markdowns against the highest valid store price.
 
-Progress: `/api/walmart/store-check`.
+A search that keeps failing is tried 3 times, then again after the rest of its
+queue; after 9 failures it's left out of that list if Walmart still answers a
+plain search (if not, Walmart or the network is down, and it stays queued).
+
+Progress: `/api/walmart/store-check`. `lastError` clears once a step works
+again; `recentErrors` keeps the last 10, with how often each came up.

@@ -18,6 +18,8 @@ const state = {
   retailers: [],
   retailer: null,
   zip: storage.get('zip') ?? '',
+  filtersOpen: false, // the deal filters on a phone
+  lastList: { hash: '#/', name: 'All Deals' }, // the list a product page's "←" goes back to, with its filters
 };
 
 const TITLE = 'Clearance Tracker';
@@ -28,6 +30,10 @@ function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 const money = (n) => (typeof n === 'number' ? `$${n.toFixed(2)}` : '—');
+/** "2026-12-22" as "Dec 22" (with the year when it isn't this one), also inside a text. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const shortDates = (text) => String(text ?? '').replace(/\b(\d{4})-(\d\d)-(\d\d)\b/g, (_, y, m, d) =>
+  `${MONTHS[m - 1]} ${Number(d)}${Number(y) === new Date().getFullYear() ? '' : `, ${y}`}`);
 const pctOff = (price, msrp) => (price && msrp && msrp > price ? Math.round((1 - price / msrp) * 100) : 0);
 
 async function api(path) {
@@ -135,6 +141,7 @@ async function searchView(query) {
     go('/search', { retailer: r.id, q: String(new FormData(e.target).get('q')).trim() });
   });
   if (!q) return;
+  if (!looksLikeItem(q)) state.lastList = { hash: location.hash, name: 'Search results' };
   const $results = $app.querySelector('#results');
   $results.innerHTML = '<div class="loading">Searching…</div>';
   try {
@@ -171,7 +178,7 @@ async function searchView(query) {
   }
 }
 
-// Deal badges a list can be filtered by.
+// Deal badges a list can be filtered by. On In Store Deals they're about the store's own prices.
 const BADGES = [
   ['clearance', 'Clearance'],
   ['rollback', 'Rollback'],
@@ -191,7 +198,7 @@ function dealLine(line, where) {
   if (!line) return '';
   const ref = where === 'Online' ? line.wasPrice : line.refPrice;
   const at = where === 'In store' && line.store
-    ? `<div class="muted small">${esc(line.store.name ?? `Walmart #${line.store.id}`)}${line.storesWithDeal > 1 ? ` (+${line.storesWithDeal - 1} more stores)` : ''}${line.seenOn ? ` · checked ${esc(line.seenOn)}` : ''}${line.unconfirmed ? '<br>Same as walmart.com: not confirmed in store' : ''}</div>`
+    ? `<div class="muted small">${esc(line.store.name ?? `Walmart #${line.store.id}`)}${line.storesWithDeal > 1 ? ` (+${line.storesWithDeal - 1} more stores)` : ''}${line.seenOn ? ` · checked ${esc(shortDates(line.seenOn))}` : ''}${line.unconfirmed ? '<br>Same as walmart.com: not confirmed in store' : ''}</div>`
     : '';
   return `<div class="deal-line">
     <span class="deal-where">${where}</span>
@@ -199,14 +206,14 @@ function dealLine(line, where) {
     ${ref > line.price ? `<span class="was">${money(ref)}</span>` : ''}
     ${line.label ? `<span class="badge ${badgeClass(line.label)} ${where === 'Online' || line.unconfirmed ? 'outline' : ''}">${esc(line.label)} · ${where}${line.unconfirmed ? '?' : ''}</span>` : ''}
     ${line.percentOff ? `<span class="badge off">${line.percentOff}% off</span>` : ''}
+    ${line.dropPercent >= 1 ? `<span class="badge signal">Dropped ${line.dropPercent}% · ${where}</span>` : ''}
+    ${line.atLowest ? `<span class="badge signal">Lowest price ever · ${where}</span>` : ''}
     ${at}
   </div>`;
 }
 
 function allDealCard(c) {
   const extras = [
-    c.dropPercent >= 1 ? `<span class="badge signal">Dropped ${c.dropPercent}%</span>` : '',
-    c.atLowest ? '<span class="badge signal">Lowest price ever</span>' : '',
     !c.soldInStores ? '<span class="badge signal">Online only</span>' : '',
     !c.soldOnline ? '<span class="badge instore">Store only</span>' : '',
     c.soldOutOnline ? '<span class="badge signal">Sold out online</span>' : '',
@@ -244,8 +251,10 @@ async function allDealsView(mode, query) {
   const chip = ([id, label]) => {
     const next = new Set(labels);
     if (next.has(id)) next.delete(id); else next.add(id);
-    return `<a class="chip ${labels.includes(id) ? 'active' : ''}" href="#${path}?${new URLSearchParams(params({ labels: [...next].join(',') }))}">${esc(label)}</a>`;
+    return `<a class="chip ${labels.includes(id) ? 'active' : ''}" href="#${path}?${new URLSearchParams(params({ labels: [...next].join(',') }))}">${esc(label)}${mode === 'stores' && (id === 'drop' || id === 'lowest') ? ' · In store' : ''}</a>`;
   };
+  const filtersOn = [mode === 'all' && where.length === 1, category, Number(min) > 0, sort !== 'best', minPrice !== '' || maxPrice !== ''].filter(Boolean).length;
+  state.lastList = { hash: location.hash || '#/', name: mode === 'stores' ? 'In Store Deals' : 'All Deals' };
   $app.innerHTML = `
     <section class="hero">
       <h1>${mode === 'stores' ? 'In Store Deals' : 'All Deals'}</h1>
@@ -253,10 +262,11 @@ async function allDealsView(mode, query) {
         ? `Deals on the shelf at ${esc(r.name)} stores near you, with any online deal on the same item.`
         : `Every deal ${esc(r.name)} itself has, online and at stores near you. Never marketplace sellers.`}</p>
     </section>
-    <form class="filters" id="deal-tools">
+    <form class="filters ${state.filtersOpen ? 'open' : ''}" id="deal-tools">
       <div class="field"><label for="dq">Search deals or look up an item</label>
         <div class="search-row"><input id="dq" name="q" type="search" value="${esc(q)}" placeholder="e.g. laptop, LEGO, or an item # / UPC / link">
         <button class="btn" type="submit">Search</button></div></div>
+      <button class="filters-toggle" id="filters-toggle" type="button" aria-expanded="${state.filtersOpen}">Filters and sorting${filtersOn ? ` (${filtersOn} on)` : ''}</button>
       <div class="filter-grid">
         ${mode === 'all' ? `<div class="field"><span class="label">Deals</span><details class="multi" id="where"><summary>${where.length === 2 ? 'Online and in store' : where[0] === 'online' ? 'Online Deals' : 'In Store Deals'}</summary>
           <div class="multi-menu">
@@ -268,7 +278,7 @@ async function allDealsView(mode, query) {
           ${[0, 10, 20, 30, 40, 50, 60].map((m) => `<option value="${m}" ${String(m) === min ? 'selected' : ''}>${m ? `${m}%+` : 'Any'}</option>`).join('')}</select></div>
         ${sortSelect('sort', sort)}
       </div>
-      <div class="field"><span class="label">Price</span>
+      <div class="field price-filter"><span class="label">Price</span>
         <div class="range-row">
           <input type="number" name="minPrice" min="0" step="1" placeholder="$0" value="${esc(minPrice)}" aria-label="Minimum price">
           <div class="dual-range">
@@ -283,6 +293,10 @@ async function allDealsView(mode, query) {
     <div id="deal-list"><div class="loading">Loading deals…</div></div>`;
 
   const tools = $app.querySelector('#deal-tools');
+  tools.querySelector('#filters-toggle').addEventListener('click', (e) => {
+    state.filtersOpen = tools.classList.toggle('open');
+    e.currentTarget.setAttribute('aria-expanded', String(state.filtersOpen));
+  });
   const apply = (extra = {}) => {
     const data = new FormData(tools);
     const w = mode === 'all' ? data.getAll('where') : where;
@@ -386,7 +400,7 @@ async function itemView(retailerId, id, query) {
   const where = !product.storeOffers?.length ? 'online'
     : !inv || inv.results.some((x) => x.price === product.price) ? 'at nearby stores' : 'at a farther store';
   $app.innerHTML = `
-    <p><a href="#/?retailer=${esc(r.id)}">← All Deals</a></p>
+    <p><a href="${esc(state.lastList.hash)}">← ${esc(state.lastList.name)}</a></p>
     <div class="product-head">
       ${thumb(product)}
       <div>
@@ -417,7 +431,7 @@ async function itemView(retailerId, id, query) {
             ${!o.label && o.wasPrice ? `<span class="muted note">Walmart "was" ${money(o.wasPrice)}</span>` : ''}
             ${o.inStock === false ? '<span class="badge out_of_stock">Out of stock</span>' : ''}
             ${o.unconfirmed ? '<span class="muted note">same as walmart.com, not confirmed in store</span>' : ''}
-            <span class="muted note">checked ${esc(o.seenOn)}</span>
+            <span class="muted note">checked ${esc(shortDates(o.seenOn))}</span>
           </div>`).join('')}
         </div>` : ''}
         <p><a href="${esc(product.url)}" target="_blank" rel="noopener sponsored">View on ${esc(r.name)}.com ↗</a></p>
@@ -507,7 +521,7 @@ function renderInventory($el, r, product, inv, { radius, sort }) {
         <td class="hide-sm">${esc([x.store.address, x.store.city, x.store.state, x.store.zip].filter(Boolean).join(', '))}</td>
         ${hasDistance ? `<td class="num">${x.store.distanceMiles != null ? `${x.store.distanceMiles} mi` : '—'}</td>` : ''}
         <td class="num">${priceCell(x, product, r)}</td>
-        <td><span class="badge ${esc(x.status)}">${x.status === 'unknown' && x.price == null && !x.justChecked ? 'Not checked' : STATUS_LABEL[x.status] ?? esc(x.status)}${showQty && x.quantity ? ` · ${x.quantity}` : ''}</span>${x.seenOn ? `<div class="muted small">Store price ${x.justChecked ? 'checked just now' : `checked ${esc(x.seenOn)}`}</div>` : ''}${x.note ? `<div class="muted small">${esc(x.note)}</div>` : ''}</td>
+        <td><span class="badge ${esc(x.status)}">${x.status === 'unknown' && x.price == null && !x.justChecked ? 'Not checked' : STATUS_LABEL[x.status] ?? esc(x.status)}${showQty && x.quantity ? ` · ${x.quantity}` : ''}</span>${x.seenOn ? `<div class="muted small">Store price ${x.justChecked ? 'checked just now' : `checked ${esc(shortDates(x.seenOn))}`}</div>` : ''}${x.note ? `<div class="muted small">${esc(shortDates(x.note))}</div>` : ''}</td>
         ${showQty ? `<td class="hide-sm">${esc(x.aisle ?? '—')}</td>` : ''}
       </tr>`).join('')}</tbody></table></div>` : `<div class="empty card">No stores match. Try ${hasDistance ? 'a wider radius or ' : ''}"All stores".</div>`;
   };
@@ -587,7 +601,7 @@ function priceChart(history, width) {
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price history">
       ${ticks.map((v) => `<line class="grid" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">$${v.toFixed(max - min < 20 ? 2 : 0)}</text>`).join('')}
       <path class="area" d="${area}"/><path class="line" d="${d}"/>
-      ${dates.map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === history.length - 1 ? 'end' : 'middle'}">${esc(history[i].date)}</text>`).join('')}
+      ${dates.map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === history.length - 1 ? 'end' : 'middle'}">${esc(shortDates(history[i].date))}</text>`).join('')}
     </svg>
     <div class="meta after-chart">
       <span>Low ${money(low)}</span><span>High ${money(high)}</span><span>Current ${money(prices[prices.length - 1])}</span>
@@ -628,7 +642,7 @@ async function render() {
   $app = mine;
   $root.replaceChildren(mine);
   document.title = TITLE;
-  const page = parts[0] === 'stores' ? 'stores' : parts[0] === 'search' || parts[0] === 'r' ? 'other' : 'all';
+  const page = parts[0] === 'stores' || parts[0] === 'search' ? parts[0] : parts[0] === 'r' ? 'other' : 'all';
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
   window.scrollTo(0, 0);
   try {

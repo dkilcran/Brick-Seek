@@ -23,7 +23,8 @@ npm test
   drop, Lowest price ever), category, minimum discount, price range and text;
   sort by best match, % off, $ off, price or biggest recent drop.
 - **In Store Deals** (`#/stores`): the same, for items with a store deal; the
-  filters and sorting look at the store deal, not the online one.
+  filters and sorting look at the store deal, not the online one. That goes for
+  Price drop and Lowest price ever too: they're about that store's own prices.
 - **Search** (`#/search`): every item Walmart sells, online and in stores, 25 at
   a time. An item number, UPC or walmart.com link opens the product page.
 - **Product page**: the online deal, one list of the 15 nearest stores (plus
@@ -66,8 +67,8 @@ Each card's best deal line gets a score (`src/lib/allDeals.js`):
 | --- | --- |
 | % off the reference price | 0.35 |
 | Dollars off (log scale, $1,000 off = full) | 0.20 |
-| Online price drop since the last recorded day (33% drop = full) | 0.15 |
-| At the lowest online price recorded (needs 7+ days of history) | 0.10 |
+| Price drop (33% = full). Online: since the last recorded day. In store: since that store's previous price, if seen in the last 14 days | 0.15 |
+| At the lowest price recorded. Online: needs 7+ days of history. In store: a price that has dropped, and none lower seen there | 0.10 |
 | Deal kind: Clearance 1, Rollback / Reduced Price 0.6, Markdown 0.5 | 0.10 |
 
 ## Modes
@@ -128,7 +129,7 @@ scripts/                    categories.mjs (refresh categories.txt), perf.mjs, b
 | `GET /api/:retailer/products/:id/check-store?store=` | live lookup at one store (live mode) |
 | `GET /api/:retailer/products/:id/history?zip=` | online price history, and each store's (nearby ones with `zip`) |
 | `GET /api/:retailer/stores?zip=` | nearby stores |
-| `GET /api/:retailer/store-check` | progress of the daily cycle |
+| `GET /api/:retailer/store-check` | progress of the daily cycle, and the last 10 errors (`recentErrors`) |
 | `GET /api/:retailer/scan-config` | the settings, checked against Walmart's departments |
 | `GET /api/:retailer/debug/item/:id?storeId=`, `/debug/feed`, `/debug/taxonomy`, `/debug/tier3`, `/debug/serp/:id?store=` | raw Walmart (and SerpApi) responses and the tier 3 list, for diagnostics |
 

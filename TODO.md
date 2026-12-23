@@ -7,12 +7,12 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 
 **Dec 22, the rebuild and a full code review:**
 
-- **The rebuild is running again** (resumed 7:52am). At 11:02am: 26,193
-  searches, 58,448 found, 17,065 queued and shrinking (~1,800 searches an
-  hour), nearly all brand searches in Food and Seasonal. From 8:31pm Dec 21 to
-  11:02am, ~11,700 searches found 319 more items. **The owner decided to let it
-  finish, brand searches included;** don't cap or remove them unasked. Tier 3
-  lookups are paused until it's done (0 on Dec 21 and 22).
+- **The rebuild finished at 8:23pm Dec 22** (started Mon 7:47am): 63,742 items,
+  58,535 found by search (47,593 of last week's again), 5,207 kept from last
+  week, 42,848 searches (Dec 14: 53,741 items, 47,478 by search, 6,165
+  searches). Tier 3 lookups resumed after it (2,017 by 9:49pm). **The owner
+  decided to let it finish, brand searches included;** don't cap or remove
+  them unasked.
 - **Check-in set for Wed Dec 23, 8:10am** (wakes the Dec 1 session): did it
   finish, what it added, did lookups resume; then ask the owner: keep brand
   searches, cap them at 5 brands per $1 band, or drop them.
@@ -27,6 +27,14 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
   product pages missed "Store only" / "Sold out online" on tier 3 items;
   marketplace prices got into the price history; product photos were cut off.
   The review's suggestions are under "Open options".
+- **The owner's picks from them, done that evening:** a failing search goes
+  behind the others and is left out after 9 tries (`runSearch` in
+  storeChecker.js; `recentErrors` in `/store-check`); visitors get the kept
+  deal list while a new one is built (`allDealCards`); Price drop and Lowest
+  price ever on In Store Deals use the store's own prices (`storeSignals`,
+  `store_latest.low_price`: the lowest seen since Dec 22, or of the last two
+  prices before that); "←" on a product page keeps the list's filters; Search
+  in the top bar; filters fold up on phones; dates as "Dec 22".
 
 **Dec 21 check-in (8:15pm), the first rebuild with the Dec 16 search redesign:**
 
@@ -147,20 +155,12 @@ State on Dec 14:
 
 ## Open options (not started)
 
-From the Dec 22 review, waiting for the owner's pick:
+From the Dec 22 review, not picked (the owner chose the others):
 
 - **Rebuild and tier 3 lookups take turns**, so a long rebuild doesn't pause
   the lookups for days (store prices expire after 14).
-- **Postpone a search that keeps failing** instead of retrying it forever, and
-  keep the last few errors in `/store-check` (now cleared by the next success).
-- **Show the saved deal list while a new one is built** (first visit after a
-  while: 5.5 s, then 0.5 s).
 - **Unconfirmed store deals**: 945 of 2,408 near 64081; a "confirmed only"
   filter, or rank them lower.
-- **"Price drop" and "Lowest price ever" on In Store Deals** are about the
-  online price; hide them there or work them out from store prices.
-- **Pages:** remember the filters behind "← All Deals"; a Search link in the
-  top bar; collapsed filters on phones; dates as "Dec 22".
 
 Earlier:
 

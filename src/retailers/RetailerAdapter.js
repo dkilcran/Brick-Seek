@@ -150,7 +150,7 @@ export class RetailerAdapter {
         cards.set(p.id, {
           product: { retailer: p.retailer, id: p.id, name: p.name, imageUrl: p.imageUrl, category: p.category, url: p.url },
           online: null, store: null, soldOnline: p.offerType !== 'STORE_ONLY', soldOutOnline: p.inStockOnline === false && p.offerType !== 'STORE_ONLY',
-          soldInStores: !p.onlineOnly, dropPercent: 0, atLowest: false,
+          soldInStores: !p.onlineOnly,
         });
       }
       return cards.get(p.id);
@@ -159,10 +159,10 @@ export class RetailerAdapter {
       if (!isSoldByRetailer(p) || p.inStockOnline === false || !(p.price > 0) || !(p.specialOffer || p.msrp > p.price)) continue;
       const kind = p.specialOffer ?? 'reduced';
       const wasPrice = p.msrp > p.price ? p.msrp : null;
-      Object.assign(cardFor(p), {
-        online: { price: p.price, wasPrice, kind, label: DEAL_LABELS[kind], ...discount(p.price, wasPrice) },
+      cardFor(p).online = {
+        price: p.price, wasPrice, kind, label: DEAL_LABELS[kind], ...discount(p.price, wasPrice),
         ...priceSignals(p.price, await this.getPriceHistoryFor(p)),
-      });
+      };
     }
     if (zip && this.features.localClearance) {
       const counts = new Map();

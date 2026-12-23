@@ -4,14 +4,14 @@
 //
 // card = {
 //   product: { retailer, id, name, imageUrl, category, url },
-//   online: { price, wasPrice, kind, label, percentOff, dollarsOff } | null,
-//   store:  { price, refPrice, kind, label, store, storesWithDeal, seenOn, percentOff, dollarsOff } | null,
+//   online: { price, wasPrice, kind, label, percentOff, dollarsOff, dropPercent, atLowest } | null,
+//   store:  { price, refPrice, kind, label, store, storesWithDeal, seenOn, percentOff, dollarsOff, dropPercent, atLowest } | null,
 //   soldOnline: boolean,     // false: sold in stores only
 //   soldOutOnline: boolean,  // sold online too, but not available there now
 //   soldInStores: boolean,
-//   dropPercent: number,  // online price drop since the last recorded price, in percent
-//   atLowest: boolean,    // online price is the lowest recorded
 // }
+// dropPercent: the price drop, in percent (online: since the last recorded day; in
+// store: since that store's previous price). atLowest: the lowest price recorded there.
 import { localDay } from './scanSchedule.js';
 
 /**
@@ -67,14 +67,14 @@ export function signalsFrom(price, { days = 0, previous = null, lowest = null } 
   };
 }
 
-/** Labels a filter can pick: the kinds of the given deal lines plus price-history badges. */
-function cardLabels(card, lines) {
+/** Labels a filter can pick: the given deal lines' kinds and price-history badges. */
+function cardLabels(lines) {
   const out = new Set();
   for (const line of lines) {
     if (line.kind === 'offer') { out.add('rollback'); out.add('reduced'); } else out.add(line.kind);
+    if (line.dropPercent >= 1) out.add('drop');
+    if (line.atLowest) out.add('lowest');
   }
-  if (card.dropPercent >= 1) out.add('drop');
-  if (card.atLowest) out.add('lowest');
   return out;
 }
 
@@ -96,13 +96,13 @@ export function filterCards(cards, { where = ['online', 'stores'], labels = [], 
   for (const card of cards) {
     const lines = [w.has('online') && card.online, w.has('stores') && card.store].filter(Boolean);
     if (!lines.length) continue;
-    if (wanted.size && ![...cardLabels(card, lines)].some((l) => wanted.has(l))) continue;
+    if (wanted.size && ![...cardLabels(lines)].some((l) => wanted.has(l))) continue;
     if (category && card.product.category !== category) continue;
     if (words.length) {
       const text = `${card.product.name ?? ''} ${card.product.id}`.toLowerCase();
       if (!words.every((x) => text.includes(x))) continue;
     }
-    const best = summarize(card, lines);
+    const best = summarize(lines);
     if (minPrice != null && best.lowestPrice < minPrice) continue;
     if (maxPrice != null && best.lowestPrice > maxPrice) continue;
     if (best.percentOff < minDiscount) continue;
@@ -111,19 +111,20 @@ export function filterCards(cards, { where = ['online', 'stores'], labels = [], 
   return out;
 }
 
-/** Best % / $ off and lowest price across some of a card's deal lines, and a ranking score. */
-function summarize(card, ls) {
+/** Best % / $ off, price drop and lowest price across some of a card's deal lines, and a ranking score. */
+function summarize(ls) {
   const percentOff = Math.max(0, ...ls.map((l) => l.percentOff ?? 0));
   const dollarsOff = Math.max(0, ...ls.map((l) => l.dollarsOff ?? 0));
+  const dropPercent = Math.max(0, ...ls.map((l) => l.dropPercent ?? 0));
   const lowestPrice = Math.min(...ls.map((l) => l.price ?? Infinity));
   const kind = ls.some((l) => l.kind === 'clearance') ? 1 : ls.some((l) => l.kind === 'markdown') ? 0.5 : 0.6;
   const score =
     WEIGHTS.percentOff * clamp01(percentOff / 100) +
     WEIGHTS.dollarsOff * clamp01(Math.log10(1 + dollarsOff) / 3) + // $1,000 off scores 1
-    WEIGHTS.recentDrop * clamp01(((card.dropPercent ?? 0) / 100) * 3) + // a 33% drop scores 1
-    WEIGHTS.lowestSeen * (card.atLowest ? 1 : 0) +
+    WEIGHTS.recentDrop * clamp01((dropPercent / 100) * 3) + // a 33% drop scores 1
+    WEIGHTS.lowestSeen * (ls.some((l) => l.atLowest) ? 1 : 0) +
     WEIGHTS.dealKind * kind;
-  return { percentOff, dollarsOff, lowestPrice, score: Number(score.toFixed(4)) };
+  return { percentOff, dollarsOff, dropPercent, lowestPrice, score: Number(score.toFixed(4)) };
 }
 
 /** Sort: best (score), percent, dollars, price, price-desc, drop. Ties keep order. */
@@ -134,7 +135,7 @@ export function sortCards(cards, sort = 'best') {
     dollars: (c) => -c.dollarsOff,
     price: (c) => c.lowestPrice,
     'price-desc': (c) => -c.lowestPrice,
-    drop: (c) => -(c.dropPercent ?? 0),
+    drop: (c) => -c.dropPercent,
   }[sort] ?? ((c) => -c.score);
   return cards.map((c, i) => [by(c), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 }

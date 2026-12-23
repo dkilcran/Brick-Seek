@@ -9,7 +9,7 @@ import { localDay, scheduleDayKey } from '../../lib/scanSchedule.js';
 import { parseWalmartInput, walmartProductUrl } from './identifiers.js';
 import { WalmartDemoSource } from './demoSource.js';
 import { WalmartLiveSource } from './liveSource.js';
-import { StorePrices } from './storePrices.js';
+import { PRICE_DAYS, StorePrices } from './storePrices.js';
 import { StoreChecker } from './storeChecker.js';
 import { TierStore } from './tierLists.js';
 import { SerpApiWalmart } from './serpApi.js';
@@ -22,6 +22,7 @@ const UNCONFIRMED_NOTE = 'Same as walmart.com: not confirmed in store';
 const PICKUP_CHECKS_PER_MONTH = 150; // SerpApi's free plan has 250 searches a month
 const CARD_SETS = 10; // deal card sets kept, one per ZIP (about 2 MB each)
 const ONLINE_REBUILD_MS = 5 * 60000; // while online prices are being saved, cards are rebuilt at most this often
+const KEPT_CARDS_MS = 60 * 60000; // cards from before the latest store deals are shown at most this long
 
 /** A saved or looked-up in-stock flag (true/1, false/0, null) as a STOCK_STATUS. */
 const stockStatus = (inStock) => (inStock === true || inStock === 1 ? STOCK_STATUS.IN_STOCK
@@ -31,15 +32,27 @@ const pickupKey = (now) => `serpapi:used:${localDay(now).slice(0, 7)}`;
 
 /**
  * How Walmart.com sells an item, from its last online lookup (a store_items
- * row): storeOnly (sold in stores only), soldOutOnline (sold online too, but
+ * row; `listedType`: today's list's offer type, for when the lookup gave none): storeOnly (sold in stores only), soldOutOnline (sold online too, but
  * not available there now; Dec 20: 89 of 100 items once shown "Store only"),
  * buyableOnline (neither: an online deal can be bought). An unknown type with
  * no availability counts as sold out online, the common case.
  */
-function onlineStatus(info) {
-  const storeOnly = info?.online_offer_type === 'STORE_ONLY';
+function onlineStatus(info, listedType = null) {
+  const storeOnly = (info?.online_offer_type ?? listedType) === 'STORE_ONLY';
   const unavailable = info?.online_available === 0;
   return { storeOnly, soldOutOnline: unavailable && !storeOnly, buyableOnline: !storeOnly && !unavailable };
+}
+
+/**
+ * A store deal's price history badges (a markdownRows row): the drop since the
+ * store's previous price, when that was seen in the last PRICE_DAYS days, and
+ * whether a price that has dropped is the lowest seen there. None for a price
+ * the store didn't confirm (it's Walmart.com's).
+ */
+function storeSignals(r) {
+  if (r.confirmed === 0 || !(r.prev_price > r.price)) return { dropPercent: 0, atLowest: false };
+  const recent = r.prev_date >= localDay(Date.now() - PRICE_DAYS * 86400000);
+  return { dropPercent: recent ? discount(r.price, r.prev_price).percentOff : 0, atLowest: r.low_price == null || r.low_price >= r.price };
 }
 
 export class WalmartAdapter extends RetailerAdapter {
@@ -62,6 +75,7 @@ export class WalmartAdapter extends RetailerAdapter {
     this.recentChecks = new Map(); // "store|item" -> { at, result }
     this.checkTimes = [];
     this.cardCache = new Map(); // zip -> { key, online, at, cards }
+    this.cardBuilds = new Map(); // zip -> the build under way
   }
 
   /** @param {{ tracker?: PriceTracker }} shared  the app-wide price history store */
@@ -487,28 +501,63 @@ export class WalmartAdapter extends RetailerAdapter {
           quantity: null,
           kind: r.kind,
           unconfirmed: r.confirmed === 0,
+          ...storeSignals(r),
           discountPercent: discount(r.price, ref).percentOff,
         };
       });
   }
 
   /**
-   * All Deals cards (see lib/allDeals.js), unfiltered. Online: items on today's
-   * Clearance / Rollback / Reduced Price lists that Walmart.com itself sells.
-   * In store: each item's cheapest deal at the checked stores near `zip`
-   * (every tracked store without one). Kept per ZIP and rebuilt when the
-   * store deals or lists change, or (at most every 5 minutes) online prices.
+   * All Deals cards (see makeCards) for a ZIP. Built sets are kept, one per
+   * ZIP. When store deals, lists or (at most every 5 minutes) online prices
+   * have changed since, the visitor still gets the kept set at once and a new
+   * one is built right after (a build takes a few seconds on Render). Only
+   * without a kept set, or with one from before other deals and over an hour
+   * old (a ZIP that's not in the settings), does the visitor wait.
    */
   async allDealCards({ zip } = {}) {
     if (!this.storeData || !this.tierStore) return super.allDealCards({ zip });
+    const kept = this.cardCache.get(zip ?? '');
+    if (this.cardsCurrent(kept)) return kept.cards;
+    if (!kept || (kept.key !== this.cardsKey() && Date.now() - kept.at > KEPT_CARDS_MS)) return this.buildCards(zip);
+    setTimeout(() => {
+      if (this.cardsCurrent(this.cardCache.get(zip ?? ''))) return;
+      this.buildCards(zip).catch((err) => console.warn(`walmart: building the deal list for ${zip ?? 'no ZIP'} failed: ${err.message}`));
+    }, 100).unref(); // after this answer is out
+    return kept.cards;
+  }
+
+  /** Changes with the store deals and the daily lists. */
+  cardsKey() {
+    return `${this.storeData.markdownVersion}|${this.tierStore.builtRun(1)}`;
+  }
+
+  cardsCurrent(kept) {
+    return kept?.key === this.cardsKey() && (kept.online === this.storeData.onlineVersion || Date.now() - kept.at < ONLINE_REBUILD_MS);
+  }
+
+  /** Build and keep a ZIP's cards; callers during a build share it. */
+  buildCards(zip) {
+    const id = zip ?? '';
+    if (!this.cardBuilds.has(id)) this.cardBuilds.set(id, this.makeCards(zip).finally(() => this.cardBuilds.delete(id)));
+    return this.cardBuilds.get(id);
+  }
+
+  /**
+   * Make the All Deals cards (see lib/allDeals.js), unfiltered. Online: items
+   * on today's Clearance / Rollback / Reduced Price lists that Walmart.com
+   * itself sells. In store: each item's cheapest deal at the checked stores
+   * near `zip` (every tracked store without one). Waiting requests get a turn
+   * between its steps.
+   */
+  async makeCards(zip) {
     const db = this.storeData;
-    const key = `${db.markdownVersion}|${this.tierStore.builtRun(1)}`;
-    const cached = this.cardCache.get(zip ?? '');
-    if (cached?.key === key && (cached.online === db.onlineVersion || Date.now() - cached.at < ONLINE_REBUILD_MS)) return cached.cards;
+    const key = this.cardsKey();
+    const breathe = () => new Promise((r) => setImmediate(r));
     const online = db.onlineVersion;
     const cards = new Map();
     const cardFor = (product) => {
-      if (!cards.has(product.id)) cards.set(product.id, { product, online: null, store: null, soldOnline: true, soldInStores: true, dropPercent: 0, atLowest: false });
+      if (!cards.has(product.id)) cards.set(product.id, { product, online: null, store: null, soldOnline: true, soldInStores: true });
       return cards.get(product.id);
     };
 
@@ -524,16 +573,19 @@ export class WalmartAdapter extends RetailerAdapter {
       if (card.store && (card.store.unconfirmed === r.unconfirmed ? card.store.price <= r.price : r.unconfirmed)) continue;
       card.store = {
         price: r.price, refPrice: r.refPrice, kind: r.kind, label: DEAL_LABELS[r.kind], store: r.store, seenOn: r.store.seenOn, unconfirmed: r.unconfirmed,
-        ...discount(r.price, r.refPrice),
+        ...discount(r.price, r.refPrice), dropPercent: r.dropPercent, atLowest: r.atLowest,
       };
     }
     for (const [id, n] of storesWithDeal) cards.get(id).store.storesWithDeal = n;
+    await breathe();
 
     const keep = this.departmentFilter();
     const offers = this.tierStore.offers();
     const ids = [...new Set([...offers.keys(), ...cards.keys()])];
     const infos = db.items(this.id, ids);
+    await breathe();
     const history = this.tracker.summaries(this.id, [...offers.keys()]);
+    await breathe();
     for (const [id, kind] of offers) {
       const listed = this.tierStore.product(id);
       const info = infos.get(id);
@@ -543,7 +595,7 @@ export class WalmartAdapter extends RetailerAdapter {
       if (!(price > 0)) continue; // a marketplace seller's offer online
       // Walmart.com lists a price it doesn't sell at now (sold out online, or store only):
       // not an online deal (a store deal, if any, shows on its own line).
-      if (looked && !onlineStatus(info).buyableOnline) continue;
+      if (looked && !onlineStatus(info, listed?.offerType).buyableOnline) continue;
       const name = listed?.name ?? info?.title;
       const category = listed?.category ?? info?.department ?? null;
       if (!name || !keep(category)) continue;
@@ -552,14 +604,13 @@ export class WalmartAdapter extends RetailerAdapter {
       // Walmart's lists have none online); Clearance shows regardless.
       if (kind !== 'clearance' && !(wasPrice > price)) continue;
       const card = cardFor({ retailer: this.id, id, name, imageUrl: listed?.imageUrl ?? info?.image_url ?? null, category, url: this.productUrl(id) });
-      card.online = { price, wasPrice, kind, label: DEAL_LABELS[kind], ...discount(price, wasPrice) };
-      Object.assign(card, signalsFrom(price, history.get(id)));
+      card.online = { price, wasPrice, kind, label: DEAL_LABELS[kind], ...discount(price, wasPrice), ...signalsFrom(price, history.get(id)) };
     }
     // Where each item is sold, as far as the online lookup has said.
     for (const [id, card] of cards) {
       const info = infos.get(id);
       const onlineOnly = info?.online_only === 1;
-      const { storeOnly, soldOutOnline } = onlineStatus(info);
+      const { storeOnly, soldOutOnline } = onlineStatus(info, this.tierStore.product(id)?.offerType);
       card.soldOnline = !storeOnly;
       card.soldOutOnline = soldOutOnline;
       card.soldInStores = !onlineOnly || Boolean(card.store);
@@ -581,7 +632,7 @@ export class WalmartAdapter extends RetailerAdapter {
     this.warmTimer = setTimeout(async () => {
       for (const zip of [undefined, ...(this.storeConfig()?.zips ?? [])]) {
         try {
-          await this.allDealCards({ zip });
+          if (!this.cardsCurrent(this.cardCache.get(zip ?? ''))) await this.buildCards(zip);
         } catch (err) {
           console.warn(`walmart: building the deal list for ${zip ?? 'no ZIP'} failed: ${err.message}`);
         }
@@ -596,7 +647,7 @@ export class WalmartAdapter extends RetailerAdapter {
     const kind = this.tierStore?.offerOf(itemId);
     const info = kind && this.storeData?.item(this.id, itemId);
     if (!(info?.online_price > 0)) return null;
-    if (!onlineStatus(info).buyableOnline) return null; // sold out online, or store only
+    if (!onlineStatus(info, this.tierStore.product(itemId)?.offerType).buyableOnline) return null; // sold out online, or store only
     if (kind !== 'clearance' && !(info.online_was > info.online_price)) return null;
     return {
       price: info.online_price, wasPrice: info.online_was, kind, label: DEAL_LABELS[kind], onlineOnly: info.online_only === 1,

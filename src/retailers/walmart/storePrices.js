@@ -5,7 +5,7 @@
 import { transaction } from '../../lib/priceTracker.js';
 import { localDay, nextDay } from '../../lib/scanSchedule.js';
 
-const PRICE_DAYS = 14; // store prices older than this aren't shown, and history is pruned
+export const PRICE_DAYS = 14; // store prices older than this aren't shown, and history is pruned
 /** A store price at least this far below the item's highest valid store price is a Markdown. */
 const MARKDOWN_GAP = 0.1;
 /** Bump when the labeling rules change, so startup rebuilds store_markdowns with them. */
@@ -52,6 +52,7 @@ export class StorePrices {
         price REAL, was_price REAL, in_stock INTEGER, seller TEXT, clearance INTEGER, rollback INTEGER, confirmed INTEGER,
         verified_on TEXT, verified_pickup INTEGER, verified_aisle TEXT, -- walmart.com's pickup (and aisle) at this store (SerpApi), when checked
         prev_price REAL, prev_date TEXT, -- the price before its last change, and when that was seen
+        low_price REAL, -- the lowest Walmart-sold price seen at this store (null until the next check: see lowSoFar)
         PRIMARY KEY (retailer, store_id, item_id)
       ) WITHOUT ROWID;
       -- By item, then price: per-item lookups, and each item's price spread without a sort.
@@ -95,9 +96,9 @@ export class StorePrices {
         PRIMARY KEY (retailer, scope, item_id)
       ) WITHOUT ROWID;
     `);
-    // Added Dec 20, 2026: databases made before get the column.
-    if (!db.prepare('PRAGMA table_info(store_items)').all().some((c) => c.name === 'online_offer_type')) {
-      db.exec('ALTER TABLE store_items ADD COLUMN online_offer_type TEXT');
+    // Added Dec 2026: databases made before get the columns.
+    for (const [table, column, type] of [['store_items', 'online_offer_type', 'TEXT'], ['store_latest', 'low_price', 'REAL']]) {
+      if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     }
     const priceCols = '(retailer, store_id, item_id, date, price, was_price, in_stock, seller, clearance, rollback, confirmed)';
     const priceUpdates = (table, { inStock = 'excluded.in_stock', confirmed = 'excluded.confirmed' } = {}) => `price = excluded.price,
@@ -111,10 +112,14 @@ export class StorePrices {
     this.upsertPrice = db.prepare(`INSERT INTO store_prices ${priceCols} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (retailer, store_id, item_id, date) DO UPDATE SET ${priceUpdates('store_prices')}`);
     const changed = 'excluded.price IS NOT NULL AND store_latest.price IS NOT NULL AND excluded.price <> store_latest.price';
+    // The lowest price so far: the saved one, else (a new row, or one from before low_price) the lower of its last two prices.
+    const lowSoFar = `COALESCE(store_latest.low_price, MIN(COALESCE(store_latest.price, store_latest.prev_price), COALESCE(store_latest.prev_price, store_latest.price)))`;
     this.upsertLatest = db.prepare(`INSERT INTO store_latest ${priceCols} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (retailer, store_id, item_id) DO UPDATE SET date = excluded.date,
         prev_price = CASE WHEN ${changed} THEN store_latest.price ELSE store_latest.prev_price END,
         prev_date = CASE WHEN ${changed} THEN store_latest.date ELSE store_latest.prev_date END,
+        low_price = CASE WHEN excluded.price > 0 AND lower(excluded.seller) ${SOLD_BY_WALMART}
+          THEN MIN(excluded.price, COALESCE(${lowSoFar}, excluded.price)) ELSE ${lowSoFar} END,
         ${priceUpdates('store_latest', {
     inStock: `CASE WHEN ${verified} THEN store_latest.verified_pickup ELSE excluded.in_stock END`,
     confirmed: `CASE WHEN ${verified} THEN 1 ELSE excluded.confirmed END`,
@@ -408,12 +413,13 @@ export class StorePrices {
 
   // ---- reading -----------------------------------------------------------------
 
-  /** Deals at the given stores, with item title, image and department. */
+  /** Deals at the given stores, with item title, image and department, and the store's previous and lowest price. */
   markdownRows(retailer, storeIds) {
     if (!storeIds.length) return [];
     const marks = storeIds.map(() => '?').join(',');
-    return this.db.prepare(`SELECT m.*, i.title, i.image_url, i.department FROM store_markdowns m
+    return this.db.prepare(`SELECT m.*, i.title, i.image_url, i.department, l.prev_price, l.prev_date, l.low_price FROM store_markdowns m
       LEFT JOIN store_items i ON i.retailer = m.retailer AND i.item_id = m.item_id
+      LEFT JOIN store_latest l ON l.retailer = m.retailer AND l.store_id = m.store_id AND l.item_id = m.item_id
       WHERE m.retailer = ? AND m.store_id IN (${marks})`).all(retailer, ...storeIds);
   }
 

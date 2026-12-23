@@ -140,7 +140,20 @@ td.num { font-variant-numeric: tabular-nums; }
 /* Deal filters: search, then four equal controls (two on phones), then price. */
 .filters { max-width: 900px; margin: 0 auto; display: grid; gap: 14px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
 .filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-@media (max-width: 640px) { .filter-grid { grid-template-columns: 1fr 1fr; } }
+.filters-toggle { display: none; }
+/* On phones the filters fold behind a button and the badges are one row to swipe. */
+@media (max-width: 640px) {
+  .filter-grid { grid-template-columns: 1fr 1fr; }
+  .filters:not(.open) .filter-grid, .filters:not(.open) .price-filter { display: none; }
+  .filters-toggle { display: flex; justify-content: space-between; width: 100%; padding: 8px 12px; font: inherit; font-weight: 600; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+  .filters-toggle::after { content: '▾'; color: var(--muted); }
+  .filters.open .filters-toggle::after { content: '▴'; }
+  .chips.badge-chips { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; margin: 12px -16px 4px; padding: 0 16px; scrollbar-width: none; }
+  .badge-chips .chip { white-space: nowrap; flex: none; }
+  .hero { padding: 4px 0 0; }
+  .hero h1 { font-size: 28px; }
+  .hero p { margin-bottom: 16px; }
+}
 .filters .field > .label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .filters select, .filters input[type=search], .filters input[type=number] { height: 44px; }
 details.multi { position: relative; }
