@@ -117,11 +117,10 @@ test('queueSummary: queued first pages by how they narrow, later pages, and depa
   const job = { tier: 3, department: 'Food', query: 'food', filters: [], start: 1, category: '976759' };
   tiers.enqueue('r', job);
   tiers.enqueue('r', { ...job, lo: 3, hi: 4 });
-  tiers.enqueue('r', { ...job, lo: 3, hi: 4, filters: ['brand:Great Value'] });
   tiers.enqueue('r', { ...job, lo: 3, hi: 4, sort: 'ascending' });
   tiers.enqueue('r', { ...job, department: 'Toys', start: 26 });
   assert.deepEqual(tiers.queueSummary('r'), {
-    queued: 5, laterPages: 1, firstPages: { plain: 1, priceBand: 1, brand: 1, sorted: 1 }, byDepartment: { Food: 4, Toys: 1 },
+    queued: 4, laterPages: 1, firstPages: { plain: 1, priceBand: 1, sorted: 1 }, byDepartment: { Food: 3, Toys: 1 },
   });
 });
 
@@ -568,30 +567,28 @@ test('tier 3 store lookups drop items none of the daily stores has from the list
   assert.deepEqual(day.tiers.itemIds(3), ['onlyB', 'x1']);
 });
 
-test('tier 3: a search past 1,000 splits into subcategories (not left-out ones or shop pages), then prices, then brands', async () => {
+test('tier 3: a search past 1,000 splits into subcategories (not left-out ones or shop pages), then prices, then both price orders', async () => {
   const { tiers } = newStores();
-  // Toys 4171: Dolls (1,600 items: 1,200 in the $3-4 band, from two brands) and Games (300); a left-out
+  // Toys 4171: Dolls (1,600 items: 1,200 in the $3-4 band) and Games (300); a left-out
   // and a shop-page subcategory with items that mustn't be searched.
   const items = [
-    ...Array.from({ length: 1200 }, (_, i) => ({ id: `d${i}`, price: 3.5, cat: '4171_1', brand: i % 2 ? 'Barbie' : 'Generic' })),
-    ...Array.from({ length: 400 }, (_, i) => ({ id: `e${i}`, price: 10 + (i % 50), cat: '4171_1', brand: 'Barbie' })),
-    ...Array.from({ length: 300 }, (_, i) => ({ id: `g${i}`, price: 8, cat: '4171_2', brand: 'Hasbro' })),
-    ...Array.from({ length: 50 }, (_, i) => ({ id: `x${i}`, price: 5, cat: '4171_3', brand: 'Other' })),
-    ...Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, price: 5, cat: '4171_4', brand: 'Other' })),
+    ...Array.from({ length: 1200 }, (_, i) => ({ id: `d${i}`, price: 3.01 + (i % 90) / 100, cat: '4171_1' })),
+    ...Array.from({ length: 400 }, (_, i) => ({ id: `e${i}`, price: 10 + (i % 50), cat: '4171_1' })),
+    ...Array.from({ length: 300 }, (_, i) => ({ id: `g${i}`, price: 8, cat: '4171_2' })),
+    ...Array.from({ length: 50 }, (_, i) => ({ id: `x${i}`, price: 5, cat: '4171_3' })),
+    ...Array.from({ length: 50 }, (_, i) => ({ id: `s${i}`, price: 5, cat: '4171_4' })),
   ];
   const taxonomy = { 4171: ['4171_1', '4171_2', '4171_3', '4171_4'] };
   const names = { '4171_1': 'Dolls', '4171_2': 'Games', '4171_3': 'Puzzles', '4171_4': 'Shop Toys by Age' };
   const requests = [];
   const source = {
-    async searchPage({ filters, lo, hi, start, sort, categoryId }) {
-      requests.push({ categoryId, lo, hi, sort, start, brand: filters.find((f) => f.startsWith('brand:')) ?? null });
-      const brand = filters.find((f) => f.startsWith('brand:'))?.slice(6);
+    async searchPage({ lo, hi, start, sort, categoryId }) {
+      requests.push({ categoryId, lo, hi, sort, start });
       let found = items.filter((i) => (!categoryId || i.cat === categoryId || i.cat.startsWith(`${categoryId}_`))
-        && (lo == null || (i.price >= lo && i.price <= hi)) && (!brand || i.brand === brand));
+        && (lo == null || (i.price >= lo && i.price <= hi)));
       if (sort) found = [...found].sort((a, b) => (sort === 'ascending' ? a.price - b.price : b.price - a.price));
       const page = found.slice(start - 1, start - 1 + PAGE);
-      const brands = [...new Set(found.map((i) => i.brand))].slice(0, 2); // Walmart lists its top brands
-      return { total: found.length, brands, products: page.map((i) => ({ id: i.id, price: i.price, name: i.id, category: 'Toys', seller: { isRetailer: true } })) };
+      return { total: found.length, products: page.map((i) => ({ id: i.id, price: i.price, name: i.id, category: 'Toys', seller: { isRetailer: true } })) };
     },
   };
   const childrenOf = (id) => (taxonomy[id] ?? []).map((c) => ({ id: c, name: names[c] }))
@@ -602,11 +599,117 @@ test('tier 3: a search past 1,000 splits into subcategories (not left-out ones o
   const searched = new Set(requests.map((r) => r.categoryId));
   assert.deepEqual([...searched].sort(), ['4171', '4171_1', '4171_2'], 'split into subcategories, skipping the left-out one and the shop page');
   assert.ok(!requests.some((r) => r.categoryId === '4171' && r.lo != null), 'no price bands where subcategories split it');
-  assert.ok(requests.some((r) => r.categoryId === '4171_1' && r.lo === 3 && r.hi === 4 && r.brand === 'brand:Generic'), 'a crowded $1 band splits by brand');
+  assert.deepEqual([...new Set(requests.filter((r) => r.categoryId === '4171_1' && r.lo === 3 && r.hi === 4).map((r) => r.sort))], [null, 'ascending', 'descending'], 'a crowded $1 band is read from both ends');
   const listed = new Set(tiers.db.prepare("SELECT item_id FROM tier_items WHERE run = 'r'").all().map((r) => r.item_id));
   for (const id of ['d0', 'd1', 'd1199', 'e399', 'g299']) assert.ok(listed.has(id), id);
   assert.ok(!listed.has('x0') && !listed.has('s0'));
   assert.equal(listed.size, 1900, 'every Dolls and Games item reached');
+});
+
+/** A Tuesday in the tier 3 phase with a walk of the Toys feed: `listings` and what Walmart.com and the stores say of them. */
+function makeWalk(listings, { online, stores }) {
+  const day = makeDay({ start: '2026-11-03T15:00:00Z', catalog: CATALOG, config: { walkDepartments: ['Toys'] } }); // 9am
+  day.source.taxonomy = async () => [{ name: 'Toys', id: '4171', children: [] }];
+  for (const id of ['101', 'x1', 'x2']) day.tiers.insertItem.run('walmart', 3, 'old', id, 'Toys', null);
+  day.tiers.markBuilt(3, 'old');
+  day.db.setMeta('newItems:frontiers:walmart', [{ day: '2026-11-02', id: 21600000000 }]);
+  const calls = [];
+  const requests = withFeeds(day, feedOver(listings));
+  const feed = day.source.request;
+  day.source.request = async (path, q) => { calls.push('feed'); return feed(path, q); };
+  const base = { onlinePrices: day.source.onlinePrices.bind(day.source), storeLookup: day.source.storeLookup.bind(day.source) };
+  const walked = (ids) => ids.some((id) => listings.some((l) => String(l.itemId) === String(id)) && id !== '101');
+  day.source.onlinePrices = async (ids, opts) => {
+    if (!opts) return base.onlinePrices(ids);
+    calls.push('online');
+    day.advance(60000);
+    return new Map(ids.filter((id) => online[id]).map((id) => [id, { price: 9, isWalmart: true, onlineOnly: false, ...online[id] }]));
+  };
+  day.source.storeLookup = async (ids, storeId, opts) => {
+    if (!opts) { calls.push(walked(ids) ? 'tier 3 with walked' : 'tier 3'); return base.storeLookup(ids, storeId); }
+    calls.push(`store ${storeId}`);
+    day.advance(60000);
+    const found = ids.filter((id) => stores[id]?.[storeId]).map((id) => ({ itemId: id, title: `Item ${id}`, category: 'Toys', price: 5, isWalmart: true, inStock: true, seller: 'Walmart.com', ...stores[id][storeId] }));
+    return { found, missing: ids.filter((id) => !stores[id]?.[storeId]) };
+  };
+  day.db.setMeta('check:state', { ...day.checker.ensureCycle(day.config), phase: 'tier3' });
+  return { ...day, calls, requests };
+}
+
+const WALK_LISTINGS = [
+  { itemId: 101, name: 'On the list already', salePrice: 3 },
+  { itemId: 201, name: 'On the shelf at A', salePrice: 9 },
+  { itemId: 202, name: 'Online offer repeated', salePrice: 9 },
+  { itemId: 203, name: 'Walmart.com only', salePrice: 9 },
+  { itemId: 204, name: 'Only stores know it', salePrice: 9 },
+  { itemId: 205, name: 'Sold out at the stores', salePrice: 9 },
+  { itemId: 206, name: 'Not priced' },
+  { itemId: 207, name: 'Unknown everywhere', salePrice: 9 },
+];
+const WALK_ANSWERS = {
+  online: { 201: { signature: 'w201' }, 202: { signature: 'w202' }, 203: { onlineOnly: true }, 205: { signature: 'w205' } },
+  stores: {
+    201: { A: { signature: 's201', price: 4 }, B: { signature: 's201b', price: 6, inStock: false } },
+    202: { A: { signature: 'w202' }, B: { signature: 'w202' } },
+    204: { B: { signature: 's204', price: 7 } },
+    205: { A: { signature: 's205', inStock: false } },
+  },
+};
+
+test('feed walk: items a daily store really has join the tier 3 list; it takes turns with the lookups', async () => {
+  const day = makeWalk(WALK_LISTINGS, WALK_ANSWERS);
+  await day.checker.step();
+  for (let i = 0; i < 30 && !day.checker.status().walk[0].doneAt; i++) await day.checker.step();
+  assert.deepEqual(day.tiers.itemIds(3), ['101', '201', '204', 'x1', 'x2']);
+  assert.deepEqual(day.calls.filter((c) => !c.startsWith('tier 3')), [...day.requests.map(() => 'feed'), 'online', 'store A', 'store B']);
+  for (let i = 1; i < day.calls.length; i++) assert.notEqual(day.calls[i].startsWith('tier 3'), day.calls[i - 1].startsWith('tier 3'), 'turns');
+  const prices = day.db.db.prepare("SELECT store_id s, item_id i, price p, confirmed c FROM store_latest WHERE item_id LIKE '2%' ORDER BY i, s").all().map((r) => [r.s, r.i, r.p, r.c]);
+  assert.deepEqual(prices, [['A', '201', 4, 1], ['B', '201', 6, 1], ['B', '204', 7, 1]], 'saved with their prices; nothing of the others');
+  assert.equal(day.db.items('walmart', ['202', '203', '205', '207']).size, 0);
+  const [w] = day.checker.status().walk;
+  assert.deepEqual([w.percentRead, w.listings, w.alreadyListed, w.onlineOnly, w.unknownOnline, w.soldInStores, w.checked, w.added, w.addedUnknownOnline, w.onListNow],
+    [100, 8, 1, 1, 2, 3, 5, 2, 1, 2]);
+
+  // Done: not walked again for 60 days.
+  const n = day.requests.length;
+  for (let i = 0; i < 6; i++) await day.checker.step();
+  assert.equal(day.requests.length, n);
+  day.setClock('2027-01-05T15:00:00Z');
+  day.db.setMeta('check:state', { ...day.checker.state, day: '2027-01-05', phase: 'tier3' });
+  for (let i = 0; i < 3; i++) await day.checker.step();
+  assert.ok(day.requests.length > n);
+  // A rebuild keeps the mark of what only the walk found.
+  day.tiers.carryOver('old', 'new');
+  day.tiers.markBuilt(3, 'new');
+  assert.deepEqual(day.tiers.walkedItems().get('Toys'), { onListNow: 2, withDealNow: 0 });
+});
+
+test('feed walk: on a new day the items waiting for a store check are looked up online again', async () => {
+  const day = makeWalk(WALK_LISTINGS, WALK_ANSWERS);
+  while (day.calls.at(-1) !== 'store A') await day.checker.step();
+  const before = day.calls.length;
+  day.setClock('2026-11-04T15:00:00Z');
+  day.db.setMeta('check:state', { ...day.checker.state, day: '2026-11-04', phase: 'tier3' });
+  for (let i = 0; i < 12; i++) await day.checker.step();
+  assert.deepEqual(day.calls.slice(before).filter((c) => !c.startsWith('tier 3')), ['online', 'store A', 'store B']);
+  assert.ok(day.tiers.itemIds(3).includes('204'));
+});
+
+test('feed walk: a failing call pauses only the walk, and is skipped after 6 tries', async () => {
+  const day = makeWalk(WALK_LISTINGS, WALK_ANSWERS);
+  const { request } = day.source;
+  const asked = [];
+  day.source.request = async (path, q) => {
+    asked.push(q.lastDoc);
+    if (q.lastDoc === '0') throw new Error('Walmart API 500: oops');
+    return request(path, q);
+  };
+  for (let i = 0; i < 4; i++) assert.equal(await day.checker.step(), true);
+  assert.deepEqual([asked.length, day.calls.filter((c) => c === 'tier 3').length], [1, 4], 'the lookups go on');
+  assert.equal(day.checker.status().recentErrors.at(-1).message, 'feed walk, Toys: Walmart API 500: oops');
+  for (let i = 0; i < 60 && !day.checker.status().walk[0].doneAt; i++) await day.checker.step();
+  assert.deepEqual(asked, ['0', '0', '0', '0', '0', '0', '1000000']);
+  assert.equal(day.checker.status().walk[0].skipped, 1);
 });
 
 test('tier 3: a first page with nothing new still gets its later pages; a later one with nothing new ends them', async () => {

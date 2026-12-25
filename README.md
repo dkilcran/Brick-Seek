@@ -52,7 +52,9 @@ night (Chicago time), paced at about 28 calls a minute:
    items none of the daily stores carries leave it.
 4. **Until 23:55:** Tier 3 items are checked at the daily stores, 20 at a
    time (the whole list about twice a day), to find store-level
-   Markdowns Walmart doesn't tag.
+   Markdowns Walmart doesn't tag. While a feed walk runs (reading a
+   department's whole Walmart feed for shelf items search doesn't show), it
+   gets every other call.
 
 Pages read only saved data, so visitors never wait on Walmart (except
 "Check store", capped at 120 lookups an hour). Details, settings and the exact
@@ -106,6 +108,7 @@ src/
       liveSource.js         Walmart I/O client (RSA-signed requests)
       storeChecker.js       the daily cycle (lists, store checks)
       tier3Steps.js         its Tier 3 steps (new listings, weekly rebuild, slices)
+      feedWalk.js           reads whole department feeds for shelf items search misses
       tierLists.js          tier 1/2/3 lists and the search queue
       storePrices.js        store prices, online lookups, deal labels
       serpApi.js            walmart.com pickup at a store (SerpApi), for "Check store"

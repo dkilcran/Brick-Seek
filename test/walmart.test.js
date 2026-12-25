@@ -581,6 +581,10 @@ test('"not found" with a storeId is per store: the item is still asked at other 
   });
   assert.deepEqual((await live.storeLookup(['7', '8'], '573')).missing, ['7'], 'left out of a batch: missing, not refused');
   assert.deepEqual(saved, []);
+  // The feed walk asks about many unknown ids: one call answers for all of them, and none is saved.
+  requests.length = 0;
+  assert.deepEqual((await live.storeLookup(['7', '7'], '573', { remember: false })).found, []);
+  assert.deepEqual([requests.length, saved.length], [1, 0]);
   assert.deepEqual((await live.storeLookup(['7'], '573')).missing, ['7']);
   assert.deepEqual(saved, [{ id: '7', scope: 'store:573' }]);
   requests.length = 0;

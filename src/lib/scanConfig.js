@@ -152,6 +152,8 @@ function readScanConfig(path) {
   for (const d of newItemsDepartments) if (!departments.includes(d)) errors.push(`newItemsDepartments: "${d}" isn't an included department in categories.txt`);
   const newItemsWeeks = raw.newItemsWeeks == null ? 8 : Number(raw.newItemsWeeks);
   if (!(Number.isInteger(newItemsWeeks) && newItemsWeeks >= 1 && newItemsWeeks <= 26)) errors.push('"newItemsWeeks" should be a whole number of weeks from 1 to 26, like 8');
+  const walkDepartments = strings(raw.walkDepartments);
+  for (const d of walkDepartments) if (!departments.includes(d)) errors.push(`walkDepartments: "${d}" isn't an included department in categories.txt`);
   const markdownPercent = raw.markdownPercent == null ? 10 : Number(raw.markdownPercent);
   if (!(markdownPercent > 0 && markdownPercent < 100)) errors.push('"markdownPercent" should be a number between 0 and 100, like 10');
 
@@ -180,6 +182,8 @@ function readScanConfig(path) {
       newItemsDepartments,
       // How many weeks of recent listings the nightly new listings re-read (Walmart prices new listings over weeks).
       newItemsWeeks: Number.isInteger(newItemsWeeks) && newItemsWeeks >= 1 && newItemsWeeks <= 26 ? newItemsWeeks : 8,
+      // The departments whose whole feed is read once, in this order (none listed: off).
+      walkDepartments,
       markdownGap: markdownPercent > 0 && markdownPercent < 100 ? markdownPercent / 100 : 0.1,
       // Change this value to restart today's store checks with the current settings.
       restartChecks: raw.restartChecks ? String(raw.restartChecks) : null,

@@ -145,6 +145,7 @@
   "nightlyNewItems": true,
   "newItemsDepartments": ["Food", "Toys", "Electronics", "Seasonal", "Household Essentials", "Office Supplies", "Arts Crafts & Sewing", "Party & Occasions", "Video Games", "Home Improvement", "Patio & Garden"],
   "newItemsWeeks": 8,
+  "walkDepartments": ["Seasonal", "Household Essentials", "Food"],
   "markdownPercent": 10,
   "restartChecks": "2026-10-30 20:10"
 }

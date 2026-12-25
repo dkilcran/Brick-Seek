@@ -272,8 +272,7 @@ export class WalmartLiveSource {
    * an optional whole-dollar price band (lo..hi) and an optional price sort.
    * Returns Walmart-sold products and the total result count. Walmart's own
    * filters let some marketplace and online-only items through; those are
-   * dropped (online-only ones are kept when `keepOnlineOnly` is set). `brands`:
-   * the brand facet's values (Walmart's top brands among the results).
+   * dropped (online-only ones are kept when `keepOnlineOnly` is set).
    */
   async searchPage({ query, filters, lo = null, hi = null, start = 1, sort = null, keepOnlineOnly = false, categoryId = null }) {
     const params = { query, facet: 'on', 'facet.filter': filters, start, numItems: 25 };
@@ -284,8 +283,7 @@ export class WalmartLiveSource {
     const products = (data?.items ?? [])
       .filter((item) => item?.itemId && isWalmartSeller(item) && (keepOnlineOnly || item.offerType !== 'ONLINE_ONLY'))
       .map((item) => this.toProduct(item));
-    const brands = (data?.facets ?? []).find((f) => f.name === 'brand')?.facetValues?.map((v) => v.name).filter(Boolean) ?? [];
-    return { products, total: Number(data?.totalResults) || 0, brands };
+    return { products, total: Number(data?.totalResults) || 0 };
   }
 
   /**
@@ -302,7 +300,7 @@ export class WalmartLiveSource {
    *                 answer at a store (Dec 1: a tong set, $4.97 at 573)
    *   'store'       excluded: skipped at every store (and online)
    */
-  async lookupItems(ids, params = {}) {
+  async lookupItems(ids, params = {}, { remember = true } = {}) {
     const scopes = params.storeId ? ['store', `store:${params.storeId}`] : ['online'];
     ids = ids.filter((id) => !scopes.some((scope) => this.isRefused(id, scope)));
     if (!ids.length) return [];
@@ -311,6 +309,7 @@ export class WalmartLiveSource {
       return data?.items ?? [];
     } catch (err) {
       if (!/^Walmart API 400\b/.test(err.message) || !/not found|excluded/i.test(err.message)) throw err;
+      if (!remember && /not found/i.test(err.message)) return []; // it knows none of them
       if (ids.length === 1) {
         for (const scope of /excluded/i.test(err.message) ? ['online', 'store'] : [scopes.at(-1)]) {
           this.refused(scope).add(ids[0]);
@@ -319,7 +318,7 @@ export class WalmartLiveSource {
         return [];
       }
       const half = Math.ceil(ids.length / 2);
-      return [...await this.lookupItems(ids.slice(0, half), params), ...await this.lookupItems(ids.slice(half), params)];
+      return [...await this.lookupItems(ids.slice(0, half), params, { remember }), ...await this.lookupItems(ids.slice(half), params, { remember })];
     }
   }
 
@@ -360,8 +359,8 @@ export class WalmartLiveSource {
    * ids Walmart has no answer for at this store (not carried there, or gone).
    * @returns {Promise<{ found: object[], missing: string[], onlineOnly: string[] }>}
    */
-  async storeLookup(ids, storeId) {
-    const all = (await this.lookupItems(ids.map(String), { storeId })).map((item) => {
+  async storeLookup(ids, storeId, opts) {
+    const all = (await this.lookupItems(ids.map(String), { storeId }, opts)).map((item) => {
       const p = this.toProduct(item);
       return {
         itemId: p.id,
@@ -393,10 +392,10 @@ export class WalmartLiveSource {
    * and whether Walmart sells the item online only. id -> offer; ids Walmart
    * doesn't know are left out.
    */
-  async onlinePrices(ids) {
+  async onlinePrices(ids, opts) {
     const out = new Map();
     for (let i = 0; i < ids.length; i += LOOKUP_BATCH) {
-      for (const item of await this.lookupItems(ids.slice(i, i + LOOKUP_BATCH).map(String))) {
+      for (const item of await this.lookupItems(ids.slice(i, i + LOOKUP_BATCH).map(String), {}, opts)) {
         const p = this.toProduct(item);
         out.set(p.id, {
           price: p.price, wasPrice: wasPriceOf(item), seller: p.seller.name, isWalmart: p.seller.isRetailer,

@@ -176,3 +176,20 @@
   deal shows only when the item is buyable online; badges: "Store only"
   (`STORE_ONLY`), "Sold out online" (sold online too, unavailable now).
 - `msrp` of 9999 is a placeholder, not a list price.
+- **Whole feeds, sold by Walmart (Dec 24)**: Seasonal 7,528; Video Games
+  71,446; Household Essentials 77,257; Party 250,511; Food 318,394; Arts
+  364,912; Patio & Garden 492,937; Toys 519,163; Office 677,497; Electronics
+  735,348; Home Improvement 1.19M; Sports 1.26M; Auto 3.23M; Home 6.74M.
+  Sampled listings `/items` calls sold in stores: Food 47 of 180, Household
+  Essentials 57 of 120, Seasonal 13 of 60, Toys 4 of 60, Party 3 of 60, Home 2
+  of 120. A quarter to half are unknown to `/items`; stores answered for 2 of
+  45 of those (Dec 25). `lastDoc` takes any number, not only a real id.
+  Parallel feed calls all get 429s: one at a time.
+- **"Available" at a store proves nothing by itself**: of 46 sampled "in
+  stock" answers for items missing from our list, 5 differed from the online
+  offer (really there). Compare `signature`s of the same day.
+- **Search misses real shelf items** (Dec 24): searched by name, the in-store
+  search found 1 of 12 items on a daily store's shelf that our list lacked, a
+  plain search 8 of 12. Hence the feed walk (feedWalk.js). Other facets split a
+  crowded search too (`food_condition`, `facet_product_type`, rating; Food
+  $2-3: 4,628, frozen 183). `sort=new` does nothing.

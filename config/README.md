@@ -91,13 +91,24 @@ Every step is one free call to Walmart (a search page, a feed page, or a
    (`carriedOver`) in `tier3.lastBuild` (`tier3.rebuilding` while one runs).
 5. Until `schedule.endAt` (23:55): the next tier 3 items at the `dailyStores`,
    continuing where the previous day stopped, so the whole list keeps cycling.
+   With `walkDepartments`, every other call goes to the **feed walk** until
+   it's done: it reads a department's whole Walmart feed (sold by Walmart) in
+   item-number order, looks up priced listings that aren't on the tier 3 list
+   on Walmart.com, and asks the `dailyStores` about the ones sold in stores (or
+   unknown online). An item joins the list when one of those stores has it in
+   stock with an answer of its own, not Walmart.com's offer repeated. Search
+   can't show all of these (Dec 24: the in-store search found 1 of 12 by name).
+   Progress is saved after every call and shown under `walk` in `/store-check`;
+   it waits while a rebuild runs. A department is walked again 60 days after it
+   was finished.
 
 Steps 1-2 always finish, even past `endAt`. Walmart's search returns at most
 1,000 results, so big searches are split (tier 3: into subcategories first),
-then into price bands ($1 minimum); a crowded $1 band is searched brand by
-brand for its top brands (Walmart's brand facet) and read sorted both ways for
-the rest. Food's $1 bands hold up to ~6,800 in-store items, so without the
-splits most of a band was out of reach.
+then into price bands ($1 minimum); a crowded $1 band is read sorted both ways,
+which reaches 2,000 of its items. (Until Dec 25 such a band was also searched
+brand by brand: the Dec 21 rebuild spent its last ~28,000 searches, ~16 hours,
+nearly all on those and found 406 items.) Subcategories, overlapping searches
+and the feed walk cover most of the rest.
 
 ## Settings
 
@@ -115,6 +126,7 @@ splits most of a band was out of reach.
 | `nightlyNewItems` | `true`: each night after the store checks, add the recent Walmart listings of `newItemsDepartments` to Tier 3 once priced and sold in stores. The feeds don't say which items are in stores, so each listing not known yet is looked up on Walmart.com first (20 per lookup) and only store items join; online-only answers are remembered. (Dec 17, without that check, the first 8-week read added 43,499 mostly online-only items.) Turning it off during a run stops the run and withdraws its additions no store has a price for. |
 | `newItemsDepartments` | The departments whose new listings are read (default: all). Since Dec 20 every department except Home, Auto & Tires and Sports & Outdoors: each of those would cost 125-340 feed pages a night for almost no store items (Dec 20 sample of priced recent listings sold in stores: Home 0 of 46, Auto 0 of 50, Sports 1 of 31; ~3,100-8,600 new listings a week each, mostly shipped by suppliers). The others cost 1-19 pages a night (~70 together); store items a week: Food ~78 (39 of 40 sold in stores), Toys ~70, Home Improvement ~25, Household Essentials ~18, Office ~15, Patio & Garden ~15, Party ~14, Electronics ~8, Arts ~7. |
 | `newItemsWeeks` | How many weeks of recent listings the nightly new listings re-read (1-26, default 8). More weeks catch more items Walmart priced late, at ~9 feed pages (~1 minute) a week. |
+| `walkDepartments` | The departments whose whole feed is read once by the feed walk (step 5), in this order; `[]` or left out turns it off. Listings sold by Walmart (Dec 24): Seasonal 7,500, Video Games 71,000, Household Essentials 77,000, Party 251,000, Food 318,000, Arts 365,000, Patio & Garden 493,000, Toys 519,000, Office 677,000, Electronics 735,000, Home Improvement 1.2M, Sports 1.3M, Auto 3.2M, Home 6.7M. The first three (403,000) should take about 5 days, ~33 calls per 200 listings. Taking a department out pauses its walk; what it found stays. |
 | `dealFeeds` | `true` (default): after the morning search, also read Walmart's Clearance, Rollback and Reduced Price feeds (sold by Walmart only) into the lists. `false` turns them off. |
 | `markdownPercent` | A store price at least this many percent below the item's highest valid store price (current, sold by Walmart, at any store, or that store's own earlier price) is labeled **Markdown**. Default 10. |
 | `restartChecks` | Change this to any new value to restart today's cycle right away. |

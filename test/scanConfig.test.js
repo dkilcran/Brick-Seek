@@ -19,6 +19,7 @@ test('the shipped settings file is valid', () => {
   assert.deepEqual(config.dailyStores, ['573', '4590', '1599', '96']);
   assert.ok(config.departments.includes('Home'));
   assert.deepEqual([config.schedule.productListHour, config.schedule.storeChecksHour, config.schedule.endHour], [4, 5, 23 + 55 / 60]);
+  assert.deepEqual(config.walkDepartments, ['Seasonal', 'Household Essentials', 'Food']);
   assert.deepEqual([config.dealFeeds, config.tier3Subcategories, config.markdownGap], [true, true, 0.1]);
 });
 
@@ -36,6 +37,7 @@ test('defaults, and misspelled departments are flagged', () => {
 });
 
 test('bad settings are reported, not thrown', () => {
+  assert.match(loadScanConfig(write({ stores: [{ id: '573' }], departments: ['Toys'], walkDepartments: ['Toys', 'Baby'] })).errors.join(), /^walkDepartments: "Baby" isn't/);
   assert.match(loadScanConfig(write('{ not json')).errors[0], /Could not read/);
   const { config, errors } = loadScanConfig(write({
     stores: [{ id: 'Lee\'s Summit' }], departments: [], dailyStores: ['9'], schedule: { endAt: '8pm', tier3RebuildDay: 'Mon' },

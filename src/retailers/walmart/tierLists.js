@@ -7,11 +7,13 @@
 // department's recent listings nightly. A search returns at most 1,000
 // results (25 per page), so one with more is split: a tier 3 search into the
 // category's subcategories (Walmart's tree, less the left-out ones), then
-// into price bands, then $1 bands; a $1 band with more than 1,000 into its
-// top brands (Walmart's brand facet), plus reading it sorted low-to-high and
-// high-to-low for the rest. Tier 3 searches are limited to the department's
-// category and use its broad words ("food" matches 26,500 in-store Food
-// items; a subcategory's own name far fewer). The work is a queue of
+// into price bands, then $1 bands; a $1 band with more than 1,000 is read
+// sorted low-to-high and high-to-low. (Until Dec 25 also brand by brand: the
+// Dec 21 rebuild's last ~28,000 searches, nearly all of them, found 406
+// items.) Tier 3 searches are limited to the department's category and use its
+// broad words ("food" matches 26,500 in-store Food items; a subcategory's own
+// name far fewer). What search can't show, the feed walk looks for
+// (feedWalk.js). The work is a queue of
 // single-page search jobs saved in SQLite, so a restart resumes where it left
 // off. Tier 3 searches overlap (department words, subcategory names), so a
 // later page that finds nothing new ends its search (its later pages are
@@ -89,7 +91,7 @@ export class TierStore {
         run        TEXT NOT NULL,   -- the build that found it; old builds are dropped when a new one completes
         item_id    TEXT NOT NULL,
         department TEXT NOT NULL,
-        offer      TEXT,            -- tier 2: 'rollback' or 'reduced'; tier 3: 'kept' (carried over, not found by the build's searches)
+        offer      TEXT,            -- tier 2: 'rollback' or 'reduced'; tier 3: 'walk' (found by the feed walk) or 'kept' (carried over), when the build's searches didn't find it
         PRIMARY KEY (retailer, tier, run, item_id)
       ) WITHOUT ROWID;
       -- Tier 3 search results set aside (other department, excluded) during a
@@ -239,7 +241,7 @@ export class TierStore {
         if (job.tier <= 2) this.saveProduct(run, p);
       }
       const exhausted = job.tier === 3 && added === 0 && newlySetAside === 0;
-      if (job.start === 1) this.planFollowUps(run, job, total, { childrenOf, brands: result.brands ?? [] });
+      if (job.start === 1) this.planFollowUps(run, job, total, { childrenOf });
       else if (exhausted) this.dropLaterPages(run, job);
       this.dropJob(job);
     });
@@ -258,10 +260,9 @@ export class TierStore {
    * A first page's follow-ups: its later pages, or, past 1,000 results,
    * narrower searches (see the top of this file).
    */
-  planFollowUps(run, job, total, { childrenOf = () => [], brands = [] } = {}) {
-    const byBrand = job.filters.some((f) => f.startsWith('brand:'));
+  planFollowUps(run, job, total, { childrenOf = () => [] } = {}) {
     if (total > CAP && !job.sort) {
-      const children = job.tier === 3 && job.category && job.lo == null && !byBrand ? childrenOf(job.category) : [];
+      const children = job.tier === 3 && job.category && job.lo == null ? childrenOf(job.category) : [];
       if (children.length) {
         for (const child of children) this.enqueue(run, { ...job, category: child.id, start: 1 });
         return;
@@ -276,9 +277,7 @@ export class TierStore {
         this.enqueue(run, { ...job, lo: mid, hi: job.hi, start: 1 });
         return;
       }
-      // A $1 band with more than 1,000: its top brands one by one, and the
-      // band cheapest-first and dearest-first for the rest.
-      if (!byBrand) for (const brand of brands) this.enqueue(run, { ...job, filters: [...job.filters, `brand:${brand}`], start: 1 });
+      // A $1 band with more than 1,000: cheapest-first and dearest-first.
       for (const sort of ['ascending', 'descending']) this.enqueue(run, { ...job, sort, start: 1 });
       return;
     }
@@ -288,12 +287,12 @@ export class TierStore {
 
   /** What a run's queued searches are, for diagnostics: first and later pages, and how the first pages are narrowed. */
   queueSummary(run) {
-    const rows = this.db.prepare('SELECT department, filters, lo, sort, start FROM search_queue WHERE retailer = ? AND run = ?').all(this.retailer, run);
-    const out = { queued: rows.length, laterPages: 0, firstPages: { plain: 0, priceBand: 0, brand: 0, sorted: 0 }, byDepartment: {} };
+    const rows = this.db.prepare('SELECT department, lo, sort, start FROM search_queue WHERE retailer = ? AND run = ?').all(this.retailer, run);
+    const out = { queued: rows.length, laterPages: 0, firstPages: { plain: 0, priceBand: 0, sorted: 0 }, byDepartment: {} };
     for (const r of rows) {
       out.byDepartment[r.department] = (out.byDepartment[r.department] ?? 0) + 1;
       if (r.start > 1) { out.laterPages += 1; continue; }
-      const kind = r.sort ? 'sorted' : r.filters.includes('"brand:') ? 'brand' : r.lo != null ? 'priceBand' : 'plain';
+      const kind = r.sort ? 'sorted' : r.lo != null ? 'priceBand' : 'plain';
       out.firstPages[kind] += 1;
     }
     return out;
@@ -352,7 +351,7 @@ export class TierStore {
     const refound = this.db.prepare(`SELECT COUNT(*) n FROM tier_items t WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from
       AND EXISTS (SELECT 1 FROM tier_items n WHERE n.retailer = t.retailer AND n.tier = 3 AND n.run = :to AND n.item_id = t.item_id)`).get(params).n;
     const carriedOver = this.db.prepare(`INSERT OR IGNORE INTO tier_items (retailer, tier, run, item_id, department, offer)
-      SELECT t.retailer, 3, :to, t.item_id, t.department, 'kept' FROM tier_items t
+      SELECT t.retailer, 3, :to, t.item_id, t.department, CASE t.offer WHEN 'walk' THEN 'walk' ELSE 'kept' END FROM tier_items t
       LEFT JOIN store_items i ON i.retailer = t.retailer AND i.item_id = t.item_id
       WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :from AND i.online_only IS NOT 1
         AND NOT EXISTS (SELECT 1 FROM item_refusals r WHERE r.retailer = t.retailer AND r.scope = 'store' AND r.item_id = t.item_id)`)
@@ -381,6 +380,24 @@ export class TierStore {
     return this.db.prepare(`DELETE FROM tier_items WHERE retailer = ? AND tier = 3 AND CAST(item_id AS INTEGER) BETWEEN ? AND ?
       AND NOT EXISTS (SELECT 1 FROM store_latest l WHERE l.retailer = tier_items.retailer AND l.item_id = tier_items.item_id)`)
       .run(this.retailer, Number(fromId), Number(toId)).changes;
+  }
+
+  /** Add an item the feed walk found to the current tier 3 list. */
+  addWalked(itemId, department) {
+    this.insertItem.run(this.retailer, 3, this.builtRun(3), String(itemId), department, 'walk');
+  }
+
+  /**
+   * The feed walk's finds on the current tier 3 list, per department, and how many
+   * have a store deal now (ones a later rebuild's searches also find aren't counted).
+   * @returns {Map<string, { onListNow: number, withDealNow: number }>}
+   */
+  walkedItems() {
+    const rows = this.db.prepare(`SELECT t.department, COUNT(*) onListNow,
+        SUM(EXISTS (SELECT 1 FROM store_markdowns m WHERE m.retailer = t.retailer AND m.item_id = t.item_id)) withDealNow
+      FROM tier_items t WHERE t.retailer = ? AND t.tier = 3 AND t.run = ? AND t.offer = 'walk' GROUP BY t.department`)
+      .all(this.retailer, this.builtRun(3));
+    return new Map(rows.map(({ department, ...n }) => [department, n]));
   }
 
   /** The ids among `ids` on a tier's list in `run`. */

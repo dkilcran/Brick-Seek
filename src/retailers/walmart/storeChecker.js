@@ -21,7 +21,9 @@
 //              subcategory searches, keeping last week's list; continues the
 //              next day if needed (tier 3 lookups wait for it)
 //   tier3      until schedule.endAt (23:55): the next tier 3 items at the
-//              daily stores, continuing from where the previous day stopped
+//              daily stores, continuing from where the previous day stopped,
+//              taking turns with the walk through whole department feeds
+//              (config.walkDepartments; see feedWalk.js)
 //
 // "lists" and "checks" always finish, even past endAt.
 // Progress is saved after every step, so a restart resumes where it left off.
@@ -29,6 +31,7 @@
 import { localParts, scheduleDayKey } from '../../lib/scanSchedule.js';
 import { SHOP_PAGES, inLeftOutCategory } from '../../lib/scanConfig.js';
 import { tier3Steps } from './tier3Steps.js';
+import { feedWalk } from './feedWalk.js';
 import { LOOKUP_BATCH as BATCH, nextPageQuery } from './liveSource.js';
 import { FEED_COUNTS, addCounts } from './tierLists.js';
 
@@ -237,7 +240,11 @@ export class StoreChecker {
       case 'checks': return this.checksStep(state, config);
       case 'newItems': return this.newItemsStep(state, config);
       case 'tier3build': return this.tier3BuildStep(state, config);
-      case 'tier3': return this.tier3Step(state, config);
+      case 'tier3':
+        // The feed walk and the tier 3 lookups take turns.
+        this.walksTurn = !this.walksTurn;
+        if (this.walksTurn && !this.pastEnd(config) && await this.walkStep(state, config)) return true;
+        return this.tier3Step(state, config);
       default: return false; // done for today
     }
   }
@@ -261,7 +268,7 @@ export class StoreChecker {
         throw err;
       }
       this.tiers.dropJob(queued);
-      const where = [job.query, job.department, job.lo != null ? `$${job.lo}-${job.hi}` : '', ...job.filters.filter((f) => f.startsWith('brand:')), job.sort, `from ${job.start}`];
+      const where = [job.query, job.department, job.lo != null ? `$${job.lo}-${job.hi}` : '', job.sort, `from ${job.start}`];
       this.noteError(`search left out after ${queued.failures} tries (${where.filter(Boolean).join(', ')}): ${err.message}`);
     }
   }
@@ -453,6 +460,7 @@ export class StoreChecker {
         lastBuild: (({ brandFeeds, ...b } = {}) => (b.run ? b : null))(this.meta('tier3:lastBuild') ?? undefined),
         cursor: this.meta('tier3:cursor'), lookupsToday: s.tier3Lookups,
       },
+      walk: this.walkStatus(config),
       storePricesSaved: s.rows,
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
@@ -464,4 +472,4 @@ export class StoreChecker {
   }
 }
 
-Object.assign(StoreChecker.prototype, tier3Steps);
+Object.assign(StoreChecker.prototype, tier3Steps, feedWalk);

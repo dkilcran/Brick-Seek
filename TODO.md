@@ -1,21 +1,37 @@
 # To do
 
-## Handoff (updated Dec 22, 2026): read this first in a new session
+## Handoff (updated Dec 25, 2026): read this first in a new session
 
 Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 (schedule, settings, deal-label rules) and the code.
+
+**Dec 25, the feed walk, and no more brand searches (owner's go-ahead):**
+
+- **The feed walk** (`feedWalk.js`, `walkDepartments`): reads the whole feeds
+  of Seasonal, Household Essentials and Food once, for shelf items search
+  doesn't show, in turns with the tier 3 lookups. Estimated at ~5 days from
+  the morning of Dec 25 (Seasonal the first morning, Household Essentials ~a
+  day, Food the rest). `/store-check` `walk` shows each department
+  (`percentRead`, `added`, `onListNow`, `withDealNow`). In a small sample our
+  list had 9 of 17 items really in stock at the daily stores.
+- **Check `addedUnknownOnline` after Seasonal:** about half the walk's store
+  checks are for listings Walmart.com doesn't know. If they add next to
+  nothing, skip them (cuts the walk's time by about half).
+- **When it's done:** report `added` and `withDealNow` per department, and ask
+  the owner which of the other 8 to walk (4.3M listings: ~2-3 weeks for all
+  without the unknown listings, ~6 with them; Home, Auto & Tires and Sports &
+  Outdoors stay out). A walked department is due again after 60 days.
+- **Brand searches dropped** from the rebuild: the last 28,379 of the Dec 21
+  rebuild's 42,848 searches, nearly all brand searches, added 406 items in ~16
+  hours (kept by `carryOver`). Expect the Dec 28 rebuild to take ~8 hours,
+  until ~4pm; check it (`tier3.lastBuild`: `searches`, `foundBySearch`).
 
 **Dec 22, the rebuild and a full code review:**
 
 - **The rebuild finished at 8:23pm Dec 22** (started Mon 7:47am): 63,742 items,
   58,535 found by search (47,593 of last week's again), 5,207 kept from last
   week, 42,848 searches (Dec 14: 53,741 items, 47,478 by search, 6,165
-  searches). Tier 3 lookups resumed after it (2,017 by 9:49pm). **The owner
-  decided to let it finish, brand searches included;** don't cap or remove
-  them unasked.
-- **Check-in set for Wed Dec 23, 8:10am** (wakes the Dec 1 session): did it
-  finish, what it added, did lookups resume; then ask the owner: keep brand
-  searches, cap them at 5 brands per $1 band, or drop them.
+  searches). Tier 3 lookups resumed after it (2,017 by 9:49pm).
 - **12-item coverage test, done:** the in-store search finds none of the 12
   Home/Sports items; all 4 daily stores answer "Not available" for all 12. So
   Home, Sports & Outdoors and Auto & Tires stay out of new listings.
