@@ -626,11 +626,16 @@ function makeWalk(listings, { online, stores }) {
     return new Map(ids.filter((id) => online[id]).map((id) => [id, { price: 9, isWalmart: true, onlineOnly: false, ...online[id] }]));
   };
   day.source.storeLookup = async (ids, storeId, opts) => {
-    if (!opts) { calls.push(walked(ids) ? 'tier 3 with walked' : 'tier 3'); return base.storeLookup(ids, storeId); }
+    const answers = (list) => list.filter((id) => stores[id]?.[storeId]).map((id) => ({ itemId: id, title: `Item ${id}`, category: 'Toys', price: 5, isWalmart: true, inStock: true, seller: 'Walmart.com', ...stores[id][storeId] }));
+    const missing = ids.filter((id) => walked([id]) && !stores[id]?.[storeId]);
+    if (!opts) { // a tier 3 lookup: other items get the usual answers
+      calls.push(walked(ids) ? 'tier 3 with walked' : 'tier 3');
+      const others = await base.storeLookup(ids.filter((id) => !walked([id])), storeId);
+      return { found: [...others.found, ...answers(ids)], missing };
+    }
     calls.push(`store ${storeId}`);
     day.advance(60000);
-    const found = ids.filter((id) => stores[id]?.[storeId]).map((id) => ({ itemId: id, title: `Item ${id}`, category: 'Toys', price: 5, isWalmart: true, inStock: true, seller: 'Walmart.com', ...stores[id][storeId] }));
-    return { found, missing: ids.filter((id) => !stores[id]?.[storeId]) };
+    return { found: answers(ids), missing };
   };
   day.db.setMeta('check:state', { ...day.checker.ensureCycle(day.config), phase: 'tier3' });
   return { ...day, calls, requests };
@@ -639,36 +644,40 @@ function makeWalk(listings, { online, stores }) {
 const WALK_LISTINGS = [
   { itemId: 101, name: 'On the list already', salePrice: 3 },
   { itemId: 201, name: 'On the shelf at A', salePrice: 9 },
-  { itemId: 202, name: 'Online offer repeated', salePrice: 9 },
+  { itemId: 202, name: 'Available online and in stores', salePrice: 9 },
   { itemId: 203, name: 'Walmart.com only', salePrice: 9 },
   { itemId: 204, name: 'Only stores know it', salePrice: 9 },
   { itemId: 205, name: 'Sold out at the stores', salePrice: 9 },
   { itemId: 206, name: 'Not priced' },
   { itemId: 207, name: 'Unknown everywhere', salePrice: 9 },
+  { itemId: 208, name: 'Another seller online, Walmart in stores at the same price', salePrice: 9 },
 ];
 const WALK_ANSWERS = {
-  online: { 201: { signature: 'w201' }, 202: { signature: 'w202' }, 203: { onlineOnly: true }, 205: { signature: 'w205' } },
+  online: { 201: { signature: 'w201' }, 202: { signature: 'w202', offerType: 'ONLINE_AND_STORE', availableOnline: true }, 203: { onlineOnly: true }, 205: { signature: 'w205' }, 208: { signature: 'w208', isWalmart: false } },
   stores: {
     201: { A: { signature: 's201', price: 4 }, B: { signature: 's201b', price: 6, inStock: false } },
-    202: { A: { signature: 'w202' }, B: { signature: 'w202' } },
+    202: { A: { signature: 'w202', price: 9 }, B: { signature: 's202', price: 6 } },
     204: { B: { signature: 's204', price: 7 } },
     205: { A: { signature: 's205', inStock: false } },
+    208: { A: { signature: 'w208' } },
   },
 };
 
-test('feed walk: items a daily store really has join the tier 3 list; it takes turns with the lookups', async () => {
+test('feed walk: items a daily store has, or sold in stores and available online, join the tier 3 list; it takes turns with the lookups', async () => {
   const day = makeWalk(WALK_LISTINGS, WALK_ANSWERS);
   await day.checker.step();
   for (let i = 0; i < 30 && !day.checker.status().walk[0].doneAt; i++) await day.checker.step();
-  assert.deepEqual(day.tiers.itemIds(3), ['101', '201', '204', 'x1', 'x2']);
+  assert.deepEqual(day.tiers.itemIds(3), ['101', '201', '202', '204', '208', 'x1', 'x2']);
   assert.deepEqual(day.calls.filter((c) => !c.startsWith('tier 3')), [...day.requests.map(() => 'feed'), 'online', 'store A', 'store B']);
   for (let i = 1; i < day.calls.length; i++) assert.notEqual(day.calls[i].startsWith('tier 3'), day.calls[i - 1].startsWith('tier 3'), 'turns');
-  const prices = day.db.db.prepare("SELECT store_id s, item_id i, price p, confirmed c FROM store_latest WHERE item_id LIKE '2%' ORDER BY i, s").all().map((r) => [r.s, r.i, r.p, r.c]);
-  assert.deepEqual(prices, [['A', '201', 4, 1], ['B', '201', 6, 1], ['B', '204', 7, 1]], 'saved with their prices; nothing of the others');
-  assert.equal(day.db.items('walmart', ['202', '203', '205', '207']).size, 0);
+  const prices = day.db.db.prepare("SELECT store_id s, item_id i, price p, confirmed c FROM store_latest WHERE item_id LIKE '2%' AND item_id <> '202' ORDER BY i, s").all().map((r) => [r.s, r.i, r.p, r.c]);
+  assert.deepEqual(prices, [['A', '201', 4, 1], ['B', '201', 6, 1], ['B', '204', 7, 1], ['A', '208', 5, 0]],
+    'saved with their prices, an answer repeating the online offer as not confirmed; nothing of the others');
+  assert.ok(day.db.item('walmart', '202').online_signature, 'its online offer is saved; the lookups get its store prices');
+  assert.equal(day.db.items('walmart', ['203', '205', '207']).size, 0);
   const [w] = day.checker.status().walk;
-  assert.deepEqual([w.percentRead, w.listings, w.alreadyListed, w.onlineOnly, w.unknownOnline, w.soldInStores, w.checked, w.added, w.addedUnknownOnline, w.onListNow],
-    [100, 8, 1, 1, 2, 3, 5, 2, 1, 2]);
+  assert.deepEqual([w.percentRead, w.listings, w.alreadyListed, w.onlineOnly, w.unknownOnline, w.soldInStores, w.checked, w.added, w.addedAvailableOnline, w.addedUnknownOnline, w.onListNow],
+    [100, 9, 1, 1, 2, 4, 5, 4, 1, 1, 4]);
 
   // Done: not walked again for 60 days.
   const n = day.requests.length;
@@ -681,7 +690,7 @@ test('feed walk: items a daily store really has join the tier 3 list; it takes t
   // A rebuild keeps the mark of what only the walk found.
   day.tiers.carryOver('old', 'new');
   day.tiers.markBuilt(3, 'new');
-  assert.deepEqual(day.tiers.walkedItems().get('Toys'), { onListNow: 2, withDealNow: 0 });
+  assert.deepEqual(day.tiers.walkedItems().get('Toys'), { onListNow: 4, withDealNow: 0 });
 });
 
 test('feed walk: on a new day the items waiting for a store check are looked up online again', async () => {

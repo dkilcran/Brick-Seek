@@ -9,12 +9,18 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 
 - **The feed walk** (`feedWalk.js`, `walkDepartments`): reads the whole feeds
   of Seasonal, Household Essentials and Food once, for shelf items search
-  doesn't show, in turns with the tier 3 lookups. Estimated at ~5 days from
+  doesn't show, in turns with the tier 3 lookups. Estimated at 3-4 days from
   the morning of Dec 25 (Seasonal the first morning, Household Essentials ~a
   day, Food the rest). `/store-check` `walk` shows each department
   (`percentRead`, `added`, `onListNow`, `withDealNow`). In a small sample our
   list had 9 of 17 items really in stock at the daily stores.
-- **Check `addedUnknownOnline` after Seasonal:** about half the walk's store
+- **What it adds (changed Dec 25, owner's OK, before its first run):** items
+  sold in stores and available online right away, others when a daily store
+  has them in stock. Answers repeating Walmart.com's offer count: 5 of 8
+  sampled had pickup at 573. So the list may grow to ~100,000 (from 62,000),
+  and each item gets ~1 lookup lap a day instead of 2: watch `tier3.listItems`,
+  `databaseMb` and the pages' speed.
+- **Check `addedUnknownOnline` after Seasonal:** most of the walk's store
   checks are for listings Walmart.com doesn't know. If they add next to
   nothing, skip them (cuts the walk's time by about half).
 - **When it's done:** report `added` and `withDealNow` per department, and ask

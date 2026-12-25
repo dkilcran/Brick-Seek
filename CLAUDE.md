@@ -185,9 +185,15 @@
   of 120. A quarter to half are unknown to `/items`; stores answered for 2 of
   45 of those (Dec 25). `lastDoc` takes any number, not only a real id.
   Parallel feed calls all get 429s: one at a time.
-- **"Available" at a store proves nothing by itself**: of 46 sampled "in
-  stock" answers for items missing from our list, 5 differed from the online
-  offer (really there). Compare `signature`s of the same day.
+- **A store answer that repeats the online offer means "unknown", not "not
+  carried"** (Dec 25): an item available online answers "Available" at every
+  store (92 of 92 daily-store answers; 17 of 28 sampled unlisted store items
+  repeat the online offer at all 24 stores), and 5 of 8 such items had
+  walmart.com pickup at 573, with an aisle, at the same price. An answer that
+  differs (price, was, stock, flags) is the store's own; one that repeats when
+  other stores answer with their own price had no pickup (3 of 3).
+- **Asking all 24 stores** instead of the 4 daily ones found 1 more of 28
+  sampled items (Dec 25), at ~4.6x the calls.
 - **Search misses real shelf items** (Dec 24): searched by name, the in-store
   search found 1 of 12 items on a daily store's shelf that our list lacked, a
   plain search 8 of 12. Hence the feed walk (feedWalk.js). Other facets split a

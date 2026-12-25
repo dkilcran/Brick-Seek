@@ -7,12 +7,18 @@
 // days: Food has 318,000 listings. Each step does the first of these that applies:
 //
 //   store   a batch of 20 at the next daily store. Items a store has in stock
-//           with an answer of its own (not Walmart.com's offer repeated) join
-//           the tier 3 list, with that price
-//   online  Walmart.com's offer for 20 listings; the ones not sold online only,
-//           and the ones it doesn't know (Dec 25: 2 of 45 of those answered at
-//           a store), go on to the stores
+//           join the tier 3 list, with that price
+//   online  Walmart.com's offer for 20 listings. Ones sold in stores and
+//           available online join the list right away: every store answers
+//           "available" for those (Dec 25: 92 of 92 answers). Ones sold in
+//           stores but out of stock online, and ones Walmart.com doesn't know
+//           (2 of 45 of those answered at a store), go on to the stores
 //   feed    the next page (200 listings): priced ones not on the list yet
+//
+// A store answer that only repeats Walmart.com's offer counts too. It can mean
+// the store doesn't have the item, or that it has it at the same price: 5 of 8
+// such items had pickup at store 573 (walmart.com, Dec 25). Once a store marks
+// one down, its answer differs, and the tier 3 lookups see it.
 //
 // What's turned down is only counted, not saved (hundreds of thousands of
 // items). Progress is saved after every step, per department. Methods of
@@ -24,7 +30,7 @@ const WALK_AGAIN_DAYS = 60; // older listings can come to stores later, so a dep
 const PAUSE_MS = 5 * 60000; // after a failed call, the walk waits this long (the tier 3 lookups go on)
 const MAX_TRIES = 6; // a call that keeps failing is then skipped
 const SKIP_IDS = 1e6; // how far to move past a feed page that keeps failing (item numbers)
-const COUNTS = ['pages', 'listings', 'alreadyListed', 'onlineOnly', 'unknownOnline', 'soldInStores', 'checked', 'added', 'addedUnknownOnline', 'skipped'];
+const COUNTS = ['pages', 'listings', 'alreadyListed', 'onlineOnly', 'unknownOnline', 'soldInStores', 'checked', 'added', 'addedAvailableOnline', 'addedUnknownOnline', 'skipped'];
 
 export const feedWalk = {
   /**
@@ -50,7 +56,7 @@ export const feedWalk = {
       walk = this.walkOf(department, state.day);
       next = nextCall(walk);
       if (next === 'store') await this.walkStore(walk, { stores, department, day: state.day });
-      else if (next === 'online') await this.walkOnline(walk);
+      else if (next === 'online') await this.walkOnline(walk, { department, day: state.day });
       else if (next === 'feed') await this.walkFeed(walk, { category: categories.get(department), config });
       walk.failures = 0;
     } catch (err) {
@@ -85,7 +91,7 @@ export const feedWalk = {
       listings: [], offers: {}, batch: null, failures: 0, counts: addCounts({}, {}, COUNTS),
     };
     if (walk.day !== day) {
-      // A store's answer can only be told from Walmart.com's offer of the same day.
+      // Store answers are saved as confirmed or not by comparing them with Walmart.com's offer of the same day.
       const { ids = [], added = [] } = walk.batch ?? {};
       const again = [...ids.filter((id) => !added.includes(id)), ...Object.keys(walk.offers).filter((id) => !ids.includes(id))];
       Object.assign(walk, { day, batch: null, offers: {}, listings: [...again, ...walk.listings] });
@@ -112,15 +118,21 @@ export const feedWalk = {
     }, COUNTS);
   },
 
-  async walkOnline(walk) {
+  async walkOnline(walk, { department, day }) {
     const ids = walk.listings.slice(0, BATCH);
     const online = await this.source.onlinePrices(ids, { remember: false });
-    const toCheck = ids.filter((id) => !online.get(id)?.onlineOnly);
-    for (const id of toCheck) walk.offers[id] = online.get(id) ?? null;
+    const inStores = ids.filter((id) => online.has(id) && !online.get(id).onlineOnly);
+    const unknown = ids.filter((id) => !online.has(id));
+    const added = inStores.filter((id) => availableInBoth(online.get(id)));
+    for (const id of added) {
+      this.tiers.addWalked(id, department);
+      this.db.saveOnlineLookup(this.retailer, id, online.get(id), day);
+    }
+    for (const id of [...inStores, ...unknown]) if (!added.includes(id)) walk.offers[id] = online.get(id) ?? null;
     walk.listings = walk.listings.slice(BATCH);
-    const unknown = toCheck.filter((id) => !online.has(id)).length;
     walk.counts = addCounts(walk.counts, {
-      onlineOnly: ids.length - toCheck.length, unknownOnline: unknown, soldInStores: toCheck.length - unknown,
+      onlineOnly: ids.length - inStores.length - unknown.length, unknownOnline: unknown.length, soldInStores: inStores.length,
+      added: added.length, addedAvailableOnline: added.length,
     }, COUNTS);
   },
 
@@ -129,8 +141,7 @@ export const feedWalk = {
     const storeId = stores[batch.store];
     const { offers } = walk;
     const { found } = await this.source.storeLookup(batch.ids, storeId, { remember: false });
-    const added = found.filter((r) => !batch.added.includes(r.itemId) && r.isWalmart && r.inStock && r.price > 0
-      && r.signature !== offers[r.itemId]?.signature).map((r) => r.itemId);
+    const added = found.filter((r) => !batch.added.includes(r.itemId) && r.isWalmart && r.inStock && r.price > 0).map((r) => r.itemId);
     for (const id of added) {
       this.tiers.addWalked(id, department);
       this.db.saveOnlineLookup(this.retailer, id, offers[id] ?? undefined, day);
@@ -140,7 +151,7 @@ export const feedWalk = {
     batch.store += 1;
     walk.batch = batch;
     const done = batch.store >= stores.length;
-    // The unknown ones are about half of the store checks; addedUnknownOnline shows whether they're worth it.
+    // The unknown ones are most of the store checks; addedUnknownOnline shows whether they're worth it.
     const unknown = added.filter((id) => !offers[id]).length;
     walk.counts = addCounts(walk.counts, { added: added.length, addedUnknownOnline: unknown, checked: done ? batch.ids.length : 0 }, COUNTS);
     if (done) dropBatch(walk);
@@ -161,6 +172,9 @@ export const feedWalk = {
     });
   },
 };
+
+/** Sold by Walmart in stores and online, and available online now. */
+const availableInBoth = (offer) => offer.offerType === 'ONLINE_AND_STORE' && offer.availableOnline && offer.isWalmart && offer.price > 0;
 
 /** The walk's next Walmart call: full batches first, short ones once the feed is read; null when it's done. */
 function nextCall(walk) {

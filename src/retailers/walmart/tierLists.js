@@ -389,12 +389,13 @@ export class TierStore {
 
   /**
    * The feed walk's finds on the current tier 3 list, per department, and how many
-   * have a store deal now (ones a later rebuild's searches also find aren't counted).
+   * have a store deal now, repeats of Walmart.com's offer (confirmed = 0) left out
+   * (ones a later rebuild's searches also find aren't counted).
    * @returns {Map<string, { onListNow: number, withDealNow: number }>}
    */
   walkedItems() {
     const rows = this.db.prepare(`SELECT t.department, COUNT(*) onListNow,
-        SUM(EXISTS (SELECT 1 FROM store_markdowns m WHERE m.retailer = t.retailer AND m.item_id = t.item_id)) withDealNow
+        SUM(EXISTS (SELECT 1 FROM store_markdowns m WHERE m.retailer = t.retailer AND m.item_id = t.item_id AND m.confirmed IS NOT 0)) withDealNow
       FROM tier_items t WHERE t.retailer = ? AND t.tier = 3 AND t.run = ? AND t.offer = 'walk' GROUP BY t.department`)
       .all(this.retailer, this.builtRun(3));
     return new Map(rows.map(({ department, ...n }) => [department, n]));
