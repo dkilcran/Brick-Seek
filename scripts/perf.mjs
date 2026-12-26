@@ -60,6 +60,10 @@ await time('getProduct x200', async () => { for (let i = 0; i < 200; i++) await 
 await time('checkInventory x50', async () => { for (let i = 0; i < 50; i++) await adapter.checkInventory(String(100000 + i * 17), '64081'); });
 await time('storeOffers x200', () => { for (let i = 0; i < 200; i++) adapter.storeOffers(String(100000 + i * 13)); });
 await time('onlineDeal x200', () => { for (let i = 0; i < 200; i++) adapter.onlineDeal(String(100000 + i * 6)); });
+// The feed walk's part of /store-check, with every item found by the walk.
+db.db.exec("INSERT OR IGNORE INTO tier_items (retailer, tier, run, item_id, department, offer) SELECT retailer, 3, 'perf:t3', item_id, 'Home', 'walk' FROM store_items");
+tiers.markBuilt(3, 'perf:t3');
+await time('walkedItems (/store-check)', () => tiers.walkedItems());
 await time('searchItems', () => db.searchItems('walmart', 'item 12345'));
 await time('prune', () => db.prune());
 // Store price history for a product page, with a real change log.

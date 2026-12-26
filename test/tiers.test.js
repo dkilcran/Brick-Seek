@@ -693,6 +693,22 @@ test('feed walk: items a daily store has, or sold in stores and available online
   assert.deepEqual(day.tiers.walkedItems().get('Toys'), { onListNow: 4, withDealNow: 0 });
 });
 
+test('walkedItems counts finds with a store deal (not repeats of the online offer), reading the deals once', () => {
+  const { db, tiers } = newStores();
+  for (const id of ['1', '2', '3', '4']) tiers.insertItem.run('walmart', 3, 'r', id, 'Toys', id === '4' ? null : 'walk');
+  tiers.markBuilt(3, 'r');
+  const deal = db.db.prepare("INSERT INTO store_markdowns (retailer, store_id, item_id, date, price, confirmed, kind) VALUES ('walmart', ?, ?, '2026-12-26', 5, ?, 'markdown')");
+  deal.run('A', '1', 1); deal.run('B', '1', 1); deal.run('A', '2', 0); deal.run('A', '4', 1);
+  const queries = [];
+  const { prepare } = db.db;
+  db.db.prepare = (sql) => { queries.push(sql); return prepare.call(db.db, sql); };
+  assert.deepEqual(tiers.walkedItems().get('Toys'), { onListNow: 3, withDealNow: 1 });
+  delete db.db.prepare;
+  // Dec 26: a subquery per item read every deal for thousands of items and took the site down.
+  const plan = db.db.prepare(`EXPLAIN QUERY PLAN ${queries.find((q) => q.includes('store_markdowns'))}`).all({ retailer: 'walmart', run: 'r' }).map((r) => r.detail);
+  assert.ok(!plan.some((d) => d.includes('CORRELATED')), plan.join('; '));
+});
+
 test('feed walk: on a new day the items waiting for a store check are looked up online again', async () => {
   const day = makeWalk(WALK_LISTINGS, WALK_ANSWERS);
   while (day.calls.at(-1) !== 'store A') await day.checker.step();

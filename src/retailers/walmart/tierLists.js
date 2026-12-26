@@ -394,10 +394,12 @@ export class TierStore {
    * @returns {Map<string, { onListNow: number, withDealNow: number }>}
    */
   walkedItems() {
+    // The deals are read once (IN), not per item: with a subquery per item this
+    // took the site down on Dec 26 (SQLite read every deal for every item).
     const rows = this.db.prepare(`SELECT t.department, COUNT(*) onListNow,
-        SUM(EXISTS (SELECT 1 FROM store_markdowns m WHERE m.retailer = t.retailer AND m.item_id = t.item_id AND m.confirmed IS NOT 0)) withDealNow
-      FROM tier_items t WHERE t.retailer = ? AND t.tier = 3 AND t.run = ? AND t.offer = 'walk' GROUP BY t.department`)
-      .all(this.retailer, this.builtRun(3));
+        SUM(t.item_id IN (SELECT m.item_id FROM store_markdowns m WHERE m.retailer = :retailer AND m.confirmed IS NOT 0)) withDealNow
+      FROM tier_items t WHERE t.retailer = :retailer AND t.tier = 3 AND t.run = :run AND t.offer = 'walk' GROUP BY t.department`)
+      .all({ retailer: this.retailer, run: this.builtRun(3) });
     return new Map(rows.map(({ department, ...n }) => [department, n]));
   }
 

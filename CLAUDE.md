@@ -58,6 +58,8 @@
 - Synchronous SQLite blocks the whole server: anything a page calls must stay
   fast at production size (800k+ current prices). Time new queries on a
   realistic test database before pushing; a 28s query got the site restarted.
+  `/store-check` counts too: on Dec 26 a deal count with a subquery per walked
+  item froze it, and opening it took the site down (now one read, 18 ms).
 - `storeId` on `/items` is undocumented (docs list only `ids`, `upc`,
   `publisherId`), so it could change without notice.
 - **`/items` with `storeId` also answers for items sold online only**
