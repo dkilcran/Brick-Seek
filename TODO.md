@@ -9,7 +9,7 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
 
 - **The feed walk** (`feedWalk.js`, `walkDepartments`): reads the whole feeds
   of Seasonal, Household Essentials and Food once, for shelf items search
-  doesn't show, in turns with the tier 3 lookups. Estimated at 3-4 days from
+  doesn't show, in turns with the tier 3 lookups. Took or should take ~2.5 days from
   the morning of Dec 25 (Seasonal the first morning, Household Essentials ~a
   day, Food the rest). `/store-check` `walk` shows each department
   (`percentRead`, `added`, `onListNow`, `withDealNow`). In a small sample our
@@ -20,13 +20,15 @@ Everything learned is in `CLAUDE.md` (data-source notes), `config/README.md`
   sampled had pickup at 573. So the list may grow to ~100,000 (from 62,000),
   and each item gets ~1 lookup lap a day instead of 2: watch `tier3.listItems`,
   `databaseMb` and the pages' speed.
-- **Check `addedUnknownOnline` after Seasonal:** most of the walk's store
-  checks are for listings Walmart.com doesn't know. If they add next to
-  nothing, skip them (cuts the walk's time by about half).
+- **Progress, Dec 26 12:55am:** Seasonal done (404 added, 11 with a store deal
+  now), Household Essentials done (5,369; 19), Food 3% (386; 9); 68,138 on the
+  list. Listings Walmart.com doesn't know are skipped since Dec 26 (owner's
+  OK): 2 of 37,900 were in stock. Food should finish Sunday afternoon, Dec 27.
+- **`/store-check` took the site down Dec 26** (12:49am): the walk's deal count
+  read every deal for every find. Fixed the same night (`walkedItems`).
 - **When it's done:** report `added` and `withDealNow` per department, and ask
-  the owner which of the other 8 to walk (4.3M listings: ~2-3 weeks for all
-  without the unknown listings, ~6 with them; Home, Auto & Tires and Sports &
-  Outdoors stay out). A walked department is due again after 60 days.
+  the owner which of the other 8 to walk (4.3M listings: roughly 2-3 weeks for
+  all; Home, Auto & Tires and Sports & Outdoors stay out). A walked department is due again after 60 days.
 - **Brand searches dropped** from the rebuild: the last 28,379 of the Dec 21
   rebuild's 42,848 searches, nearly all brand searches, added 406 items in ~16
   hours (kept by `carryOver`). Expect the Dec 28 rebuild to take ~8 hours,

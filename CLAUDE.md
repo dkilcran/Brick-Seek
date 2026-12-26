@@ -184,8 +184,8 @@
   735,348; Home Improvement 1.19M; Sports 1.26M; Auto 3.23M; Home 6.74M.
   Sampled listings `/items` calls sold in stores: Food 47 of 180, Household
   Essentials 57 of 120, Seasonal 13 of 60, Toys 4 of 60, Party 3 of 60, Home 2
-  of 120. A quarter to half are unknown to `/items`; stores answered for 2 of
-  45 of those (Dec 25). `lastDoc` takes any number, not only a real id.
+  of 120. A quarter to half are unknown to `/items`; a daily store
+  had 2 of the first 37,900 of those in stock (Dec 25), so the walk skips them. `lastDoc` takes any number, not only a real id.
   Parallel feed calls all get 429s: one at a time.
 - **A store answer that repeats the online offer means "unknown", not "not
   carried"** (Dec 25): an item available online answers "Available" at every

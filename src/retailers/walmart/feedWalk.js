@@ -11,8 +11,9 @@
 //   online  Walmart.com's offer for 20 listings. Ones sold in stores and
 //           available online join the list right away: every store answers
 //           "available" for those (Dec 25: 92 of 92 answers). Ones sold in
-//           stores but out of stock online, and ones Walmart.com doesn't know
-//           (2 of 45 of those answered at a store), go on to the stores
+//           stores but out of stock online go on to the stores. Ones
+//           Walmart.com doesn't know are skipped: a daily store had 2 of the
+//           first 37,900 in stock (Dec 25), for ~40% of the walk's calls
 //   feed    the next page (200 listings): priced ones not on the list yet
 //
 // A store answer that only repeats Walmart.com's offer counts too. It can mean
@@ -30,7 +31,7 @@ const WALK_AGAIN_DAYS = 60; // older listings can come to stores later, so a dep
 const PAUSE_MS = 5 * 60000; // after a failed call, the walk waits this long (the tier 3 lookups go on)
 const MAX_TRIES = 6; // a call that keeps failing is then skipped
 const SKIP_IDS = 1e6; // how far to move past a feed page that keeps failing (item numbers)
-const COUNTS = ['pages', 'listings', 'alreadyListed', 'onlineOnly', 'unknownOnline', 'soldInStores', 'checked', 'added', 'addedAvailableOnline', 'addedUnknownOnline', 'skipped'];
+const COUNTS = ['pages', 'listings', 'alreadyListed', 'onlineOnly', 'unknownOnline', 'soldInStores', 'checked', 'added', 'addedAvailableOnline', 'skipped'];
 
 export const feedWalk = {
   /**
@@ -81,7 +82,7 @@ export const feedWalk = {
    * A department's walk: the one under way, or a new one.
    *   after     the feed is read up to this item number
    *   listings  ids to look up on Walmart.com
-   *   offers    Walmart.com's answers of `day` for ids to check in stores (null: unknown there)
+   *   offers    Walmart.com's answers of `day` for ids to check in stores
    *   batch     the ids being checked, the next store, and those added so far
    */
   walkOf(department, day) {
@@ -122,16 +123,16 @@ export const feedWalk = {
     const ids = walk.listings.slice(0, BATCH);
     const online = await this.source.onlinePrices(ids, { remember: false });
     const inStores = ids.filter((id) => online.has(id) && !online.get(id).onlineOnly);
-    const unknown = ids.filter((id) => !online.has(id));
+    const unknown = ids.filter((id) => !online.has(id)).length;
     const added = inStores.filter((id) => availableInBoth(online.get(id)));
     for (const id of added) {
       this.tiers.addWalked(id, department);
       this.db.saveOnlineLookup(this.retailer, id, online.get(id), day);
     }
-    for (const id of [...inStores, ...unknown]) if (!added.includes(id)) walk.offers[id] = online.get(id) ?? null;
+    for (const id of inStores) if (!added.includes(id)) walk.offers[id] = online.get(id);
     walk.listings = walk.listings.slice(BATCH);
     walk.counts = addCounts(walk.counts, {
-      onlineOnly: ids.length - inStores.length - unknown.length, unknownOnline: unknown.length, soldInStores: inStores.length,
+      onlineOnly: ids.length - inStores.length - unknown, unknownOnline: unknown, soldInStores: inStores.length,
       added: added.length, addedAvailableOnline: added.length,
     }, COUNTS);
   },
@@ -139,21 +140,18 @@ export const feedWalk = {
   async walkStore(walk, { stores, department, day }) {
     const batch = walk.batch ?? { ids: Object.keys(walk.offers).slice(0, BATCH), store: 0, added: [] };
     const storeId = stores[batch.store];
-    const { offers } = walk;
     const { found } = await this.source.storeLookup(batch.ids, storeId, { remember: false });
     const added = found.filter((r) => !batch.added.includes(r.itemId) && r.isWalmart && r.inStock && r.price > 0).map((r) => r.itemId);
     for (const id of added) {
       this.tiers.addWalked(id, department);
-      this.db.saveOnlineLookup(this.retailer, id, offers[id] ?? undefined, day);
+      this.db.saveOnlineLookup(this.retailer, id, walk.offers[id], day);
     }
     batch.added.push(...added);
     this.db.recordStoreLookup(this.retailer, storeId, { found: found.filter((r) => batch.added.includes(r.itemId)) }, day);
     batch.store += 1;
     walk.batch = batch;
     const done = batch.store >= stores.length;
-    // The unknown ones are most of the store checks; addedUnknownOnline shows whether they're worth it.
-    const unknown = added.filter((id) => !offers[id]).length;
-    walk.counts = addCounts(walk.counts, { added: added.length, addedUnknownOnline: unknown, checked: done ? batch.ids.length : 0 }, COUNTS);
+    walk.counts = addCounts(walk.counts, { added: added.length, checked: done ? batch.ids.length : 0 }, COUNTS);
     if (done) dropBatch(walk);
   },
 

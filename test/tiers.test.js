@@ -646,19 +646,20 @@ const WALK_LISTINGS = [
   { itemId: 201, name: 'On the shelf at A', salePrice: 9 },
   { itemId: 202, name: 'Available online and in stores', salePrice: 9 },
   { itemId: 203, name: 'Walmart.com only', salePrice: 9 },
-  { itemId: 204, name: 'Only stores know it', salePrice: 9 },
+  { itemId: 204, name: 'Sold out online, in stock at B', salePrice: 9 },
   { itemId: 205, name: 'Sold out at the stores', salePrice: 9 },
   { itemId: 206, name: 'Not priced' },
-  { itemId: 207, name: 'Unknown everywhere', salePrice: 9 },
+  { itemId: 207, name: 'Unknown to Walmart.com (skipped)', salePrice: 9 },
   { itemId: 208, name: 'Another seller online, Walmart in stores at the same price', salePrice: 9 },
 ];
 const WALK_ANSWERS = {
-  online: { 201: { signature: 'w201' }, 202: { signature: 'w202', offerType: 'ONLINE_AND_STORE', availableOnline: true }, 203: { onlineOnly: true }, 205: { signature: 'w205' }, 208: { signature: 'w208', isWalmart: false } },
+  online: { 201: { signature: 'w201' }, 202: { signature: 'w202', offerType: 'ONLINE_AND_STORE', availableOnline: true }, 203: { onlineOnly: true }, 204: { signature: 'w204' }, 205: { signature: 'w205' }, 208: { signature: 'w208', isWalmart: false } },
   stores: {
     201: { A: { signature: 's201', price: 4 }, B: { signature: 's201b', price: 6, inStock: false } },
     202: { A: { signature: 'w202', price: 9 }, B: { signature: 's202', price: 6 } },
     204: { B: { signature: 's204', price: 7 } },
     205: { A: { signature: 's205', inStock: false } },
+    207: { A: { signature: 's207' } },
     208: { A: { signature: 'w208' } },
   },
 };
@@ -676,8 +677,8 @@ test('feed walk: items a daily store has, or sold in stores and available online
   assert.ok(day.db.item('walmart', '202').online_signature, 'its online offer is saved; the lookups get its store prices');
   assert.equal(day.db.items('walmart', ['203', '205', '207']).size, 0);
   const [w] = day.checker.status().walk;
-  assert.deepEqual([w.percentRead, w.listings, w.alreadyListed, w.onlineOnly, w.unknownOnline, w.soldInStores, w.checked, w.added, w.addedAvailableOnline, w.addedUnknownOnline, w.onListNow],
-    [100, 9, 1, 1, 2, 4, 5, 4, 1, 1, 4]);
+  assert.deepEqual([w.percentRead, w.listings, w.alreadyListed, w.onlineOnly, w.unknownOnline, w.soldInStores, w.checked, w.added, w.addedAvailableOnline, w.onListNow],
+    [100, 9, 1, 1, 1, 5, 4, 4, 1, 4]);
 
   // Done: not walked again for 60 days.
   const n = day.requests.length;
